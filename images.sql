@@ -27,3 +27,21 @@ CREATE TABLE tag (
     name varchar(255) NOT NULL UNIQUE
 );
 
+CREATE TABLE gallery_image (
+    gallery_id integer NOT NULL REFERENCES gallery (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    image_id integer NOT NULL REFERENCES image (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    PRIMARY KEY (gallery_id, image_id)
+);
+
+CREATE TABLE image_tag (
+    tag_id integer NOT NULL REFERENCES tag (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    image_id integer NOT NULL REFERENCES image (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    PRIMARY KEY (tag_id, image_id)
+);
+
+CREATE TABLE user_liked (
+    uid integer NOT NULL REFERENCES users (uid) ON DELETE CASCADE ON UPDATE CASCADE,
+    image_id integer NOT NULL REFERENCES image (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    PRIMARY KEY (uid, image_id)
+);
+
