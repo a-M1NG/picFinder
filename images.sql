@@ -45,3 +45,8 @@ CREATE TABLE user_liked (
     PRIMARY KEY (uid, image_id)
 );
 
+CREATE INDEX gallery_image_image_idx ON gallery_image (image_id);
+CREATE INDEX image_tag_image_idx ON image_tag (image_id);
+CREATE INDEX user_liked_image_idx ON user_liked (image_id);
+CREATE INDEX image_hash_idx ON image (hash);
+CREATE INDEX image_embedding_hnsw_idx ON image USING hnsw (embedding vector_cosine_ops);
