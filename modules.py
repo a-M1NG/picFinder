@@ -81,3 +81,25 @@ def normalize_embeddings(values):
     return array / norms
 
 
+def search_similar_images(vector, top_k):
+    vector = normalize_embeddings(vector)
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('hnsw.ef_search', %s, true)",
+                (str(max(top_k, 100)),),
+            )
+            cursor.execute(
+                """
+                SELECT id, 1 - (embedding <=> %s) AS score
+                FROM image
+                WHERE embedding IS NOT NULL
+                ORDER BY embedding <=> %s
+                LIMIT %s
+                """,
+                (vector, vector, top_k),
+            )
+            rows = cursor.fetchall()
+    return [row[0] for row in rows], [float(row[1]) for row in rows]
+
+
