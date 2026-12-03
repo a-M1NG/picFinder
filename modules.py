@@ -53,3 +53,17 @@ def get_db_connection():
     return conn
 
 
+try:
+    conn = psycopg.connect(**DB_CONFIG)
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        if cursor.fetchone() is None:
+            print("pgvector 扩展未启用，请先执行 CREATE EXTENSION vector;")
+            exit(1)
+    conn.close()
+except psycopg.Error as err:
+    print(f"Error: {err}")
+    print("请检查数据库配置是否正确")
+    exit(1)
+
+
