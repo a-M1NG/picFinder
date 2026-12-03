@@ -67,3 +67,17 @@ except psycopg.Error as err:
     exit(1)
 
 
+def normalize_embeddings(values):
+    if isinstance(values, Vector):
+        values = values.to_numpy()
+    array = np.asarray(values, dtype=np.float32)
+    if array.shape[-1] != EMBEDDING_DIM:
+        raise ValueError(
+            f"嵌入维度应为 {EMBEDDING_DIM}，实际为 {array.shape[-1]}"
+        )
+    norms = np.linalg.norm(array, axis=-1, keepdims=True)
+    if np.any(norms == 0):
+        raise ValueError("嵌入向量不能为零向量")
+    return array / norms
+
+
