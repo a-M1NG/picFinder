@@ -47,15 +47,19 @@ def read_tags(tag_file):
 
 def collect_records(paths):
     records = []
+    seen_paths = set()
     for path in paths:
         for root, _, files in os.walk(path):
             for filename in files:
                 if os.path.splitext(filename)[1].lower() not in IMAGE_EXTENSIONS:
                     continue
                 image_path = os.path.abspath(os.path.join(root, filename))
+                if image_path in seen_paths:
+                    continue
                 tag_file = find_tag_file(image_path)
                 if not os.path.exists(tag_file):
                     continue
+                seen_paths.add(image_path)
                 records.append(
                     {
                         "path": image_path,
