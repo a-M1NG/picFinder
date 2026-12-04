@@ -67,3 +67,126 @@ def collect_records(paths):
     return records
 
 
+def ensure_tags(conn, records):
+    tag_names = sorted({tag for record in records for tag in record["tags"]})
+    try:
+        for tag in tag_names:
+            conn.execute(
+                "INSERT INTO tag (name) VALUES (%s) ON CONFLICT (name) DO NOTHING",
+                (tag,),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    rows = conn.execute("SELECT id, name FROM tag").fetchall()
+    conn.commit()
+    return {name: tag_id for tag_id, name in rows}
+
+
+def ensure_galleries(conn, records):
+    gallery_names = sorted({record["gallery"] for record in records})
+    try:
+        for name in gallery_names:
+            conn.execute(
+                "INSERT INTO gallery (name) VALUES (%s) ON CONFLICT (name) DO NOTHING",
+                (name,),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    rows = conn.execute("SELECT id, name FROM gallery").fetchall()
+    conn.commit()
+    return {name: gallery_id for gallery_id, name in rows}
+
+
+def get_existing_images(conn):
+    rows = conn.execute(
+        "SELECT id, filepath, embedding IS NOT NULL FROM image"
+    ).fetchall()
+    conn.commit()
+    return {
+        filepath: (image_id, has_embedding)
+        for image_id, filepath, has_embedding in rows
+    }
+
+
+def save_metadata(conn, records, tag_map, gallery_map, existing, batch_size=500):
+    inserted = 0
+    try:
+        for start in range(0, len(records), batch_size):
+            for record in records[start : start + batch_size]:
+                filepath = record["path"]
+                if filepath in existing:
+                    image_id = existing[filepath][0]
+                else:
+                    row = conn.execute(
+                        "INSERT INTO image (filepath, hash) VALUES (%s, %s) "
+                        "RETURNING id",
+                        (filepath, calculate_image_hash(filepath)),
+                    ).fetchone()
+                    image_id = row[0]
+                    existing[filepath] = (image_id, False)
+                    inserted += 1
+                conn.execute(
+                    "INSERT INTO gallery_image (image_id, gallery_id) VALUES (%s, %s) "
+                    "ON CONFLICT DO NOTHING",
+                    (image_id, gallery_map[record["gallery"]]),
+                )
+                for tag in record["tags"]:
+                    conn.execute(
+                        "INSERT INTO image_tag (tag_id, image_id) VALUES (%s, %s) "
+                        "ON CONFLICT DO NOTHING",
+                        (tag_map[tag], image_id),
+                    )
+            conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return inserted
+
+
+def import_images_with_tags(
+    records, db_config
+):
+    conn = psycopg.connect(**db_config)
+    register_vector(conn)
+    try:
+        tag_map = ensure_tags(conn, records)
+        gallery_map = ensure_galleries(conn, records)
+        existing = get_existing_images(conn)
+        inserted = save_metadata(conn, records, tag_map, gallery_map, existing)
+        print(
+            f"图片总数 {len(records)}，新增 {inserted}，已存在 {len(records) - inserted}"
+        )
+    finally:
+        conn.close()
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="导入图片、标签与相册元数据")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=DEFAULT_PATHS,
+        help="图片根目录，可传多个；默认读取 DB_IMPORT_PATHS",
+    )
+    parser.add_argument(
+        "--config",
+        default=os.path.join(PROJECT_ROOT, "config.ini"),
+        help="config.ini 路径",
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    records = collect_records(args.paths)
+    if not records:
+        print("没有找到带标签文件的图片")
+        sys.exit(1)
+    import_images_with_tags(
+        records,
+        load_db_config(args.config),
+    )
