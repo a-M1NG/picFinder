@@ -2,6 +2,47 @@
 
 PicSearcher is a web-based image retrieval system built with Flask, Jinja2, and Tailwind CSS. Image metadata, tags, galleries, and 640-dimensional CLIP embeddings are stored together in PostgreSQL with the pgvector extension.
 
+## Technologies
+
+- Flask 3.1 + Jinja2 + Tailwind CSS 3
+- PostgreSQL 18 + pgvector 1.0
+- PyTorch + OpenCLIP for image embeddings
+- M-CLIP + Transformers for multilingual text embeddings
+- psycopg 3 for database access
+
+## Installation
+
+Python 3.11 and a local PostgreSQL server with pgvector are required. The project uses the `web` conda environment by default.
+
+1. Clone the repository:
+
+    ```bash
+    git clone https://github.com/yourusername/PicSearcher.git
+    cd PicSearcher
+    ```
+
+2. Install Python dependencies:
+
+    ```bash
+    conda activate web
+    pip install -r requirements.txt
+    ```
+
+    The image and text encoders also require `open_clip_torch`, `transformers`, and `torchvision` in the same environment.
+
+3. Create the database and enable pgvector:
+
+    ```bash
+    brew install postgresql@18 pgvector
+    brew services start postgresql@18
+    psql -d postgres -c "CREATE ROLE picsearcher LOGIN PASSWORD 'password';"
+    psql -d postgres -c "CREATE DATABASE picsearcher OWNER picsearcher;"
+    psql -d picsearcher -c "CREATE EXTENSION vector;"
+    psql -U picsearcher -d picsearcher -f images.sql
+    ```
+
+    Database credentials are read from `config.ini`.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
