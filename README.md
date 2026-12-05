@@ -43,6 +43,32 @@ Python 3.11 and a local PostgreSQL server with pgvector are required. The projec
 
     Database credentials are read from `config.ini`.
 
+4. Import the image library metadata:
+
+    ```bash
+    python tools/img_setter/picture_tags_setter.py datas/pixabay_images
+    ```
+
+    To generate and store CLIP embeddings for the imported images:
+
+    ```bash
+    python tools/img_setter/picture_tags_setter.py datas/pixabay_images --with-embeddings
+    ```
+
+5. Create a login user:
+
+    ```bash
+    python tools/create_user.py --username admin
+    ```
+
+6. Start the application:
+
+    ```bash
+    python app.py
+    ```
+
+7. Open `http://127.0.0.1:12000`.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
