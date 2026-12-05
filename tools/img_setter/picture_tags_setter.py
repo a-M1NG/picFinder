@@ -151,8 +151,90 @@ def save_metadata(conn, records, tag_map, gallery_map, existing, batch_size=500)
     return inserted
 
 
+def deal_transparent(image):
+    if image.mode == "P" and "transparency" in image.info:
+        image = image.convert("RGBA")
+        background = Image.new("RGBA", image.size, (255, 255, 255))
+        image = Image.alpha_composite(background, image).convert("RGB")
+    else:
+        image = image.convert("RGB")
+    return image
+
+
+def load_image_model(device):
+    if not os.path.exists(OPENCLIP_WEIGHTS):
+        raise FileNotFoundError(f"缺少 OpenCLIP 权重文件: {OPENCLIP_WEIGHTS}")
+    model, _, preprocess = open_clip.create_model_and_transforms(
+        "ViT-B-16-plus-240", pretrained=OPENCLIP_WEIGHTS
+    )
+    model.to(device)
+    model.eval()
+    return model, preprocess
+
+
+def encode_batch(paths, model, preprocess, device, batch_size):
+    for start in range(0, len(paths), batch_size):
+        batch_paths = paths[start : start + batch_size]
+        tensors = []
+        for image_path in batch_paths:
+            with Image.open(image_path) as image:
+                tensors.append(preprocess(deal_transparent(image)))
+        inputs = torch.stack(tensors).to(device)
+        with torch.inference_mode():
+            features = model.encode_image(inputs)
+        embeddings = features.cpu().numpy().astype(np.float32)
+        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+        if np.any(norms == 0):
+            raise ValueError("嵌入向量不能为零向量")
+        yield batch_paths, embeddings / norms
+
+
+def save_embedding_batch(conn, batch_records, embeddings, existing):
+    try:
+        for record, embedding in zip(batch_records, embeddings):
+            image_id = existing[record["path"]][0]
+            conn.execute(
+                "UPDATE image SET embedding = %s WHERE id = %s",
+                (embedding, image_id),
+            )
+            existing[record["path"]] = (image_id, True)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def generate_embeddings(conn, records, existing, device, batch_size):
+    pending = [
+        record
+        for record in records
+        if not existing.get(record["path"], (None, False))[1]
+    ]
+    print(f"待生成向量 {len(pending)} 张")
+    if not pending:
+        return
+    model, preprocess = load_image_model(device)
+    pending_by_path = {record["path"]: record for record in pending}
+    progress = tqdm(total=len(pending), desc="生成并写入向量", unit="张")
+    for batch_paths, embeddings in encode_batch(
+        [record["path"] for record in pending],
+        model,
+        preprocess,
+        device,
+        batch_size,
+    ):
+        save_embedding_batch(
+            conn,
+            [pending_by_path[path] for path in batch_paths],
+            embeddings,
+            existing,
+        )
+        progress.update(len(batch_paths))
+    progress.close()
+
+
 def import_images_with_tags(
-    records, db_config
+    records, db_config, with_embeddings=False, device="cpu", batch_size=32
 ):
     conn = psycopg.connect(**db_config)
     register_vector(conn)
@@ -164,6 +246,9 @@ def import_images_with_tags(
         print(
             f"图片总数 {len(records)}，新增 {inserted}，已存在 {len(records) - inserted}"
         )
+        if with_embeddings:
+            existing = get_existing_images(conn)
+            generate_embeddings(conn, records, existing, device, batch_size)
     finally:
         conn.close()
 
@@ -181,6 +266,16 @@ def parse_args():
         default=os.path.join(PROJECT_ROOT, "config.ini"),
         help="config.ini 路径",
     )
+    parser.add_argument(
+        "--with-embeddings",
+        action="store_true",
+        help="同时生成 CLIP 向量并写入 image.embedding",
+    )
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument(
+        "--device",
+        default="cuda" if torch.cuda.is_available() else "cpu",
+    )
     return parser.parse_args()
 
 
@@ -193,4 +288,7 @@ if __name__ == "__main__":
     import_images_with_tags(
         records,
         load_db_config(args.config),
+        with_embeddings=args.with_embeddings,
+        device=args.device,
+        batch_size=args.batch_size,
     )
