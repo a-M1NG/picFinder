@@ -120,6 +120,14 @@ class User(UserMixin):
         self.password_hash = password_hash
 
 
+class MImage:
+    def __init__(self, filehash, tags, id, like=False):
+        self.filehash = filehash
+        self.tags = tags
+        self.id = id
+        self.like = like
+
+
 def cached_response(response, seconds=3600 * 24):
     response.headers["Cache-Control"] = f"public, max-age={seconds}"  # 设置缓存时间
     return response
