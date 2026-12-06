@@ -1,0 +1,146 @@
+import glob
+from pydoc import text
+from flask import (
+    Flask,
+    jsonify,
+    render_template,
+    request,
+    redirect,
+    url_for,
+    flash,
+    send_file,
+    session,
+    abort,
+    make_response,
+)
+from flask_bcrypt import Bcrypt
+from flask_login import (
+    LoginManager,
+    login_user,
+    login_required,
+    logout_user,
+    current_user,
+)
+import os
+from tqdm import trange
+from modules import *
+from werkzeug.serving import WSGIRequestHandler
+from werkzeug.utils import secure_filename
+from PIL import Image
+
+os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
+app = Flask(__name__)
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
+app.secret_key = "supersecret"
+bcrypt = Bcrypt(app)  # 用于加密密码
+login_manager = LoginManager(app)
+login_manager.login_view = "login"
+HOSTS = ["192.168.137.1", "127.0.0.1", "118.202.40.143"]
+@app.after_request
+def add_cache_headers(response):
+    if "static/" in request.path:
+        response.cache_control.max_age = 3600
+    return response
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT uid, username, password_hash FROM users WHERE uid = %s",
+                (user_id,),
+            )
+            user = cursor.fetchone()
+    if user:
+        return User(id=user[0], username=user[1], password_hash=user[2])
+    return None
+
+
+# 首页路由
+@app.route("/")
+def index():
+    if session.get("DarkMode") is None:
+        session["DarkMode"] = True
+    if current_user.is_authenticated:
+        return render_template(
+            "search.html",
+            Username=current_user.username,
+            exactmatch=session.get("EXACTMATCH", False),
+            nlpsearch=session.get("NLP_MATCH", False),
+            darkmode=session.get("DarkMode", True),
+        )
+    return redirect(
+        url_for("login", loginreq=True, darkmode=session.get("DarkMode", True))
+    )
+
+
+# 登录页面路由
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    form = LoginForm()
+    session["PHONEUA"] = is_phone(request)
+    focuspassword = False
+    if request.args.get("loginreq") == "True":
+        flash("请先登录", "danger")
+        print("请先登录")
+    if form.validate_on_submit():
+        with get_db_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT uid, username, password_hash FROM users WHERE username = %s",
+                    (form.username.data,),
+                )
+                user = cursor.fetchone()
+
+        if user and bcrypt.check_password_hash(user[2], form.password.data):
+            user_obj = User(id=user[0], username=user[1], password_hash=user[2])
+            uname = user[1]
+            login_user(user_obj)
+            # flash("Login successful!", "success")
+            print(f"用户 {uname} 登录成功")
+            return redirect(url_for("index"))
+
+        flash("用户名或密码错误", "danger")
+        focuspassword = True
+    else:
+        form.username.data = ""
+
+    return render_template(
+        "login.html",
+        form=form,
+        focuspassword=focuspassword,
+        darkmode=session.get("DarkMode", True),
+    )
+
+
+# 登出路由
+@app.route("/logout")
+@login_required
+def logout():
+    logout_user()
+    session.pop("_flashes", None)
+    return redirect(url_for("login"))
+
+
+@app.route("/toggle_darkmode", methods=["POST"])
+def toggle_darkmode():
+    session["DarkMode"] = not session.get("DarkMode", False)
+    return jsonify({"darkmode": session["DarkMode"]})
+
+
+# 404页面
+@app.errorhandler(404)
+def page_not_found(e):
+    return render_template("404.html", darkmode=session.get("DarkMode", True)), 404
+
+
+if __name__ == "__main__":
+
+    #    test_img_insert(
+    #      Image.open("./sample1.jpg")
+    # )  # 测试插入一张图片
+    # add_user_to_db("admin","passwd")
+    # Talisman(app, force_https=True)
+    WSGIRequestHandler.protocol_version = "HTTP/1.1"
+    app.run(host="localhost", port=12000, debug=True, threaded=True)

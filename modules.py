@@ -103,3 +103,52 @@ def search_similar_images(vector, top_k):
     return [row[0] for row in rows], [float(row[1]) for row in rows]
 
 
+# 用户表单
+class LoginForm(FlaskForm):
+    username = StringField(
+        "Username", validators=[DataRequired(), Length(min=1, max=25)]
+    )
+    password = PasswordField("Password", validators=[DataRequired()])
+    submit = SubmitField("Login")
+
+
+# 用户类
+class User(UserMixin):
+    def __init__(self, id, username, password_hash):
+        self.id = id
+        self.username = username
+        self.password_hash = password_hash
+
+
+def cached_response(response, seconds=3600 * 24):
+    response.headers["Cache-Control"] = f"public, max-age={seconds}"  # 设置缓存时间
+    return response
+
+
+def is_phone(request):
+    user_agent = request.headers.get("User-Agent", "").lower()
+    # 检查用户代理中是否包含常见的手机标识
+    mobile_agents = [
+        "iphone",
+        "ipad",
+        "android",
+        "mobile",
+        "blackberry",
+        "windows phone",
+        "opera mini",
+        "opera mobi",
+    ]
+    return any(agent in user_agent for agent in mobile_agents)
+
+
+def fetch_user(username):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT uid, username, password_hash FROM users WHERE username = %s",
+                (username,),
+            )
+            result = cursor.fetchone()
+    return {"id": result[0], "username": result[1]}
+
+
