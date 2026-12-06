@@ -103,3 +103,114 @@ def search_similar_images(vector, top_k):
     return [row[0] for row in rows], [float(row[1]) for row in rows]
 
 
+# 用户表单
+class LoginForm(FlaskForm):
+    username = StringField(
+        "Username", validators=[DataRequired(), Length(min=1, max=25)]
+    )
+    password = PasswordField("Password", validators=[DataRequired()])
+    submit = SubmitField("Login")
+
+
+# 用户类
+class User(UserMixin):
+    def __init__(self, id, username, password_hash):
+        self.id = id
+        self.username = username
+        self.password_hash = password_hash
+
+
+class MImage:
+    def __init__(self, filehash, tags, id, like=False):
+        self.filehash = filehash
+        self.tags = tags
+        self.id = id
+        self.like = like
+
+
+def cached_response(response, seconds=3600 * 24):
+    response.headers["Cache-Control"] = f"public, max-age={seconds}"  # 设置缓存时间
+    return response
+
+
+def is_phone(request):
+    user_agent = request.headers.get("User-Agent", "").lower()
+    # 检查用户代理中是否包含常见的手机标识
+    mobile_agents = [
+        "iphone",
+        "ipad",
+        "android",
+        "mobile",
+        "blackberry",
+        "windows phone",
+        "opera mini",
+        "opera mobi",
+    ]
+    return any(agent in user_agent for agent in mobile_agents)
+
+
+def get_image_path_by_id(image_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT filepath FROM image WHERE id = %s", (image_id,))
+            return cursor.fetchone()[0]  # 返回图片路径
+
+
+def get_image_hash_by_id(image_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT hash FROM image WHERE id = %s", (image_id,))
+            result = cursor.fetchone()
+    return result[0] if result else None  # 返回图片hash
+
+
+def calculate_image_hash(image_id):
+    hash_object = hashlib.md5(str(image_id).encode())
+    return hash_object.hexdigest()
+
+
+def get_image_path_by_hash(image_hash):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT filepath FROM image WHERE hash = %s", (image_hash,))
+            result = cursor.fetchone()
+    return result[0] if result else None
+
+
+def get_image_tags(image_hash):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT tag.name
+                FROM tag
+                JOIN image_tag ON tag.id = image_tag.tag_id
+                JOIN image ON image_tag.image_id = image.id
+                WHERE image.hash = %s
+                """,
+                (image_hash,),
+            )
+            tags = [row[0] for row in cursor.fetchall()]
+    tags.sort()
+    return tags
+
+
+def get_image_id_by_hash(image_hash):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT id FROM image WHERE hash = %s", (image_hash,))
+            result = cursor.fetchone()
+    return result[0] if result else None
+
+
+def fetch_user(username):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT uid, username, password_hash FROM users WHERE username = %s",
+                (username,),
+            )
+            result = cursor.fetchone()
+    return {"id": result[0], "username": result[1]}
+
+
