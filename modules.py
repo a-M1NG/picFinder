@@ -149,6 +149,60 @@ def is_phone(request):
     return any(agent in user_agent for agent in mobile_agents)
 
 
+def get_image_path_by_id(image_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT filepath FROM image WHERE id = %s", (image_id,))
+            return cursor.fetchone()[0]  # 返回图片路径
+
+
+def get_image_hash_by_id(image_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT hash FROM image WHERE id = %s", (image_id,))
+            result = cursor.fetchone()
+    return result[0] if result else None  # 返回图片hash
+
+
+def calculate_image_hash(image_id):
+    hash_object = hashlib.md5(str(image_id).encode())
+    return hash_object.hexdigest()
+
+
+def get_image_path_by_hash(image_hash):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT filepath FROM image WHERE hash = %s", (image_hash,))
+            result = cursor.fetchone()
+    return result[0] if result else None
+
+
+def get_image_tags(image_hash):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT tag.name
+                FROM tag
+                JOIN image_tag ON tag.id = image_tag.tag_id
+                JOIN image ON image_tag.image_id = image.id
+                WHERE image.hash = %s
+                """,
+                (image_hash,),
+            )
+            tags = [row[0] for row in cursor.fetchall()]
+    tags.sort()
+    return tags
+
+
+def get_image_id_by_hash(image_hash):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT id FROM image WHERE hash = %s", (image_hash,))
+            result = cursor.fetchone()
+    return result[0] if result else None
+
+
 def fetch_user(username):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
