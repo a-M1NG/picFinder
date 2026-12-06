@@ -195,6 +195,36 @@ def get_image_tags(image_hash):
     return tags
 
 
+# 搜索图片函数
+def search_images_by_tags(tags, exact_match):
+    global EXACTMATCH
+    EXACTMATCH = exact_match
+    start_time = time.time()
+    print(f"searching for tags: {tags}")
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            if not exact_match:
+                raise ValueError("Only exact tag matching is supported")
+            if exact_match:
+                # 精确匹配标签
+                placeholders = ", ".join(["%s"] * len(tags))
+                query = f"""
+                SELECT image.id, image.filepath
+                FROM image
+                JOIN image_tag ON image.id = image_tag.image_id
+                JOIN tag ON image_tag.tag_id = tag.id
+                WHERE tag.name IN ({placeholders})
+                GROUP BY image.id, image.filepath
+                HAVING COUNT(DISTINCT tag.id) = %s ORDER BY image.id;
+                """
+                cursor.execute(query, (*tags, len(tags)))
+                print("exact match")
+
+            results = cursor.fetchall()
+    print(f"\n查询执行时间:{time.time()-start_time}")
+    return [calculate_image_hash(row[1]) for row in results if os.path.exists(row[1])]
+
+
 def get_image_id_by_hash(image_hash):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
