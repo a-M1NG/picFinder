@@ -203,8 +203,6 @@ def search_images_by_tags(tags, exact_match):
     print(f"searching for tags: {tags}")
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
-            if not exact_match:
-                raise ValueError("Only exact tag matching is supported")
             if exact_match:
                 # 精确匹配标签
                 placeholders = ", ".join(["%s"] * len(tags))
@@ -219,6 +217,32 @@ def search_images_by_tags(tags, exact_match):
                 """
                 cursor.execute(query, (*tags, len(tags)))
                 print("exact match")
+            else:
+                # 模糊匹配标签
+                exists_clauses = []
+                like_patterns = []
+                for tag in tags:
+                    exists_clauses.append(
+                        """
+                        EXISTS (
+                            SELECT 1
+                            FROM image_tag
+                            JOIN tag ON image_tag.tag_id = tag.id
+                            WHERE image.id = image_tag.image_id
+                            AND tag.name LIKE %s
+                        )
+                        """
+                    )
+                    like_patterns.append(f"%{tag}%")
+
+                query = f"""
+                    SELECT DISTINCT image.id, image.filepath
+                    FROM image
+                    WHERE {' AND '.join(exists_clauses)}
+                    ORDER BY image.id;
+                """
+                cursor.execute(query, like_patterns)
+                print("fuzzy match")
 
             results = cursor.fetchall()
     print(f"\n查询执行时间:{time.time()-start_time}")
