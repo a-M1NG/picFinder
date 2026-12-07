@@ -75,6 +75,36 @@ def index():
     )
 
 
+# 图片缩放并展示路由
+@app.route("/images/<image_hash>/")
+@login_required
+def get_image(image_hash):
+    thumb_path = get_cache_image_path(image_hash)
+    if not thumb_path:
+        abort(404)  # 不存在图片
+    response = make_response(send_file(thumb_path, mimetype="image/webp"))
+    response.cache_control.max_age = 86400 * 30  # 缓存30天
+    return response
+
+
+@app.route("/get_image_tags/<image_hash>/")
+def get_image_tags_route(image_hash):
+    tags = get_image_tags(image_hash)
+    return jsonify({"tags": tags})
+
+
+# 原图下载路由
+@app.route("/original/<image_hash>/", methods=["GET"])
+@login_required
+def get_original_image(image_hash):
+    # 从数据库中根据image_id获取原图路径
+    file_path = get_image_path_by_hash(image_hash)
+    if not file_path:
+        abort(404)
+    print("getting original image")
+    return send_file(file_path)
+
+
 # 登录页面路由
 @app.route("/login", methods=["GET", "POST"])
 def login():
