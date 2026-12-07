@@ -245,6 +245,29 @@ def get_image_hash_by_id(image_id):
     return result[0] if result else None  # 返回图片hash
 
 
+def del_image_by_id(image_id):
+    """
+    Delete an image from the PostgreSQL database by its primary key ID.
+    Does NOT delete the file from disk.
+    CASCADE foreign keys handle cleanup of image_tag, gallery_image, user_liked.
+    Returns True if the image was found and deleted, False if it did not exist.
+    """
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT hash FROM image WHERE id = %s", (image_id,))
+            row = cursor.fetchone()
+            if not row:
+                return False
+            img_hash = row[0]
+            # 删除缩略图
+            if img_hash:
+                thumb_path = get_cache_image_path(img_hash)
+                if thumb_path and os.path.exists(thumb_path):
+                    os.remove(thumb_path)
+            cursor.execute("DELETE FROM image WHERE id = %s", (image_id,))
+            return cursor.rowcount > 0
+
+
 def calculate_image_hash(image_id):
     hash_object = hashlib.md5(str(image_id).encode())
     return hash_object.hexdigest()

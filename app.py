@@ -144,6 +144,33 @@ def login():
     )
 
 
+@app.route("/delete_image", methods=["POST"])
+@login_required
+def delete_image_route():
+    if request.is_json:
+        data = request.get_json()
+        image_id = data.get("image_id")
+        if not image_id:
+            print(f"[操作] 用户 {current_user.username} 删除图片 - 失败: 图片ID为空")
+            return jsonify({"success": False, "message": "图片ID不能为空"})
+        try:
+            if del_image_by_id(image_id):
+                print(f"[操作] 用户 {current_user.username} 删除图片 {image_id} - 成功")
+                return jsonify({"success": True, "message": "图片已删除"})
+            else:
+                print(
+                    f"[操作] 用户 {current_user.username} 删除图片 {image_id} - 失败: 图片不存在"
+                )
+                return jsonify({"success": False, "message": "图片不存在"})
+        except Exception as e:
+            print(f"删除图片时发生错误: {e}")
+            return jsonify(
+                {"success": False, "message": f"删除图片失败，发生未知错误: {e}"}
+            )
+    else:
+        return jsonify({"success": False, "message": "非法请求"}), 400
+
+
 # 登出路由
 @app.route("/logout")
 @login_required
