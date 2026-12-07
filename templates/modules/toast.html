@@ -1,0 +1,21 @@
+<div id="toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
+  <!-- Toasts inserted here dynamically -->
+</div>
+
+<div id="prompt-overlay" class="hidden fixed inset-0 z-[9998] flex items-center justify-center bg-black/30 dark:bg-black/50 backdrop-blur-sm smooth--trans">
+  <div class="bg-white/95 dark:bg-gray-800/95 backdrop-blur-md rounded-2xl shadow-2xl border border-white/20 dark:border-gray-700/50 w-full max-w-md mx-4 overflow-hidden">
+    <div class="px-6 pt-5 pb-3">
+      <h3 id="prompt-title" class="text-lg font-semibold text-gray-800 dark:text-gray-100"></h3>
+    </div>
+    <div class="px-6 pb-2">
+      <div class="relative">
+        <input id="prompt-input" type="text" class="w-full h-10 pl-4 pr-10 text-sm rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400/50 focus:border-blue-400 smooth--trans" placeholder="" autocomplete="off" />
+        <div id="prompt-suggestions" class="hidden absolute left-0 right-0 top-full mt-1 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl shadow-lg max-h-40 overflow-y-auto z-50"></div>
+      </div>
+    </div>
+    <div class="flex justify-end gap-2 px-6 py-4">
+      <button id="prompt-cancel" class="px-5 py-2 text-sm font-medium rounded-xl text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 smooth--trans">取消</button>
+      <button id="prompt-confirm" class="px-5 py-2 text-sm font-semibold rounded-xl bg-blue-500 hover:bg-blue-600 text-white shadow-md shadow-blue-500/20 smooth--trans">确认</button>
+    </div>
+  </div>
+</div>
