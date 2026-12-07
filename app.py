@@ -75,6 +75,36 @@ def index():
     )
 
 
+# 图片缩放并展示路由
+@app.route("/images/<image_hash>/")
+@login_required
+def get_image(image_hash):
+    thumb_path = get_cache_image_path(image_hash)
+    if not thumb_path:
+        abort(404)  # 不存在图片
+    response = make_response(send_file(thumb_path, mimetype="image/webp"))
+    response.cache_control.max_age = 86400 * 30  # 缓存30天
+    return response
+
+
+@app.route("/get_image_tags/<image_hash>/")
+def get_image_tags_route(image_hash):
+    tags = get_image_tags(image_hash)
+    return jsonify({"tags": tags})
+
+
+# 原图下载路由
+@app.route("/original/<image_hash>/", methods=["GET"])
+@login_required
+def get_original_image(image_hash):
+    # 从数据库中根据image_id获取原图路径
+    file_path = get_image_path_by_hash(image_hash)
+    if not file_path:
+        abort(404)
+    print("getting original image")
+    return send_file(file_path)
+
+
 # 登录页面路由
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -112,6 +142,33 @@ def login():
         focuspassword=focuspassword,
         darkmode=session.get("DarkMode", True),
     )
+
+
+@app.route("/delete_image", methods=["POST"])
+@login_required
+def delete_image_route():
+    if request.is_json:
+        data = request.get_json()
+        image_id = data.get("image_id")
+        if not image_id:
+            print(f"[操作] 用户 {current_user.username} 删除图片 - 失败: 图片ID为空")
+            return jsonify({"success": False, "message": "图片ID不能为空"})
+        try:
+            if del_image_by_id(image_id):
+                print(f"[操作] 用户 {current_user.username} 删除图片 {image_id} - 成功")
+                return jsonify({"success": True, "message": "图片已删除"})
+            else:
+                print(
+                    f"[操作] 用户 {current_user.username} 删除图片 {image_id} - 失败: 图片不存在"
+                )
+                return jsonify({"success": False, "message": "图片不存在"})
+        except Exception as e:
+            print(f"删除图片时发生错误: {e}")
+            return jsonify(
+                {"success": False, "message": f"删除图片失败，发生未知错误: {e}"}
+            )
+    else:
+        return jsonify({"success": False, "message": "非法请求"}), 400
 
 
 # 登出路由
