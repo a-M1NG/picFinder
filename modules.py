@@ -247,6 +247,47 @@ def get_all_images(page, uid, per_page=30):
     return images
 
 
+def get_uncategorized_images_count():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM image i "
+                "WHERE NOT EXISTS (SELECT 1 FROM gallery_image gi WHERE gi.image_id = i.id)"
+            )
+            return cursor.fetchone()[0]
+
+
+def get_uncategorized_images(page, uid, per_page=30):
+    offset = (page - 1) * per_page
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    i.hash,
+                    i.id,
+                    (SELECT string_agg(t.name, ',') FROM tag t
+                     JOIN image_tag it ON t.id = it.tag_id
+                     WHERE it.image_id = i.id) AS tags,
+                    EXISTS (SELECT 1 FROM user_liked ul
+                            WHERE ul.image_id = i.id AND ul.uid = %s) AS liked
+                FROM image i
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM gallery_image gi WHERE gi.image_id = i.id
+                )
+                ORDER BY i.id
+                LIMIT %s OFFSET %s
+                """,
+                (uid, per_page, offset),
+            )
+            results = cursor.fetchall()
+    images = []
+    for row in results:
+        tags = row[2].split(",") if row[2] else []
+        images.append(MImage(filehash=row[0], tags=tags, id=row[1], like=row[3]))
+    return images
+
+
 def get_image_path_by_hash(image_hash):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
