@@ -273,6 +273,76 @@ def calculate_image_hash(image_id):
     return hash_object.hexdigest()
 
 
+def isGalleyExist(gallery_name):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            # Check if gallery row exists at all
+            cursor.execute("SELECT id FROM gallery WHERE name = %s", (gallery_name,))
+            if not cursor.fetchone():
+                return False
+            # If has images, verify at least one file exists on disk
+            cursor.execute(
+                "SELECT i.hash FROM image i JOIN gallery_image gi ON i.id = gi.image_id "
+                "JOIN gallery g ON gi.gallery_id = g.id WHERE g.name = %s LIMIT 1",
+                (gallery_name,),
+            )
+            row = cursor.fetchone()
+    if not row:
+        return False
+    return os.path.exists(get_image_path_by_hash(row[0]))
+
+
+def get_all_galleries(sort_by="name", order="asc") -> list[dict]:
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            direction = "DESC" if order == "desc" else "ASC"
+            if sort_by == "created":
+                query = (
+                    "SELECT g.name, COUNT(gi.image_id) FROM gallery g "
+                    "LEFT JOIN gallery_image gi ON g.id = gi.gallery_id "
+                    f"GROUP BY g.id, g.name ORDER BY g.id {direction}"
+                )
+            else:
+                query = (
+                    "SELECT g.name, COUNT(gi.image_id) FROM gallery g "
+                    "LEFT JOIN gallery_image gi ON g.id = gi.gallery_id "
+                    f"GROUP BY g.id, g.name "
+                    f'ORDER BY g.name COLLATE "zh_CN.UTF-8" {direction}'
+                )
+            cursor.execute(query)
+            results = cursor.fetchall()
+    gals = [
+        {"name": row[0], "image_count": row[1]}
+        for row in results
+        if isGalleyExist(row[0]) and not is_gallery_protected(row[0])
+    ]
+    gals = [gal for gal in gals if gal["name"] not in IGNORE_GALLERIES_NAMES]
+    print(f"galleries: {gals}")
+    return gals
+
+
+def get_galleries_count():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM gallery WHERE name NOT IN ('上传图片')"
+            )
+            return cursor.fetchone()[0]
+
+
+def get_all_gallery_names():
+    """Return all real gallery names (excluding special virtual ones)."""
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT name FROM gallery ORDER BY name")
+            results = cursor.fetchall()
+    return [row[0] for row in results if not is_gallery_protected(row[0])]
+
+
+def is_gallery_protected(gallery_name):
+    return gallery_name in ("所有图片", "未归类", "上传图片")
+
+
 def get_image_path_by_hash(image_hash):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:

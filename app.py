@@ -36,6 +36,9 @@ bcrypt = Bcrypt(app)  # 用于加密密码
 login_manager = LoginManager(app)
 login_manager.login_view = "login"
 HOSTS = ["192.168.137.1", "127.0.0.1", "118.202.40.143"]
+ALL_GALLERIES = get_all_galleries()
+
+
 @app.after_request
 def add_cache_headers(response):
     if "static/" in request.path:
