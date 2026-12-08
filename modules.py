@@ -273,6 +273,125 @@ def calculate_image_hash(image_id):
     return hash_object.hexdigest()
 
 
+def get_gallery_images_count(gallery_name):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM gallery_image gi "
+                "JOIN gallery g ON gi.gallery_id = g.id WHERE g.name = %s",
+                (gallery_name,),
+            )
+            return cursor.fetchone()[0]
+
+
+def get_gallery_images(gallery_name, page, uid, per_page=30):
+    offset = (page - 1) * per_page
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    i.hash,
+                    i.id,
+                    (SELECT string_agg(t.name, ',') FROM tag t
+                     JOIN image_tag it ON t.id = it.tag_id
+                     WHERE it.image_id = i.id) AS tags,
+                    EXISTS (SELECT 1 FROM user_liked ul
+                            WHERE ul.image_id = i.id AND ul.uid = %s) AS liked
+                FROM image i
+                JOIN gallery_image gi ON i.id = gi.image_id
+                JOIN gallery g ON gi.gallery_id = g.id
+                WHERE g.name = %s
+                ORDER BY i.id
+                LIMIT %s OFFSET %s
+                """,
+                (uid, gallery_name, per_page, offset),
+            )
+            results = cursor.fetchall()
+
+    images = []
+    for row in results:
+        tags = row[2].split(",") if row[2] else []
+        images.append(MImage(filehash=row[0], tags=tags, id=row[1], like=row[3]))
+    return images
+
+
+def get_all_images_count():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM image")
+            return cursor.fetchone()[0]
+
+
+def get_all_images(page, uid, per_page=30):
+    offset = (page - 1) * per_page
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    i.hash,
+                    i.id,
+                    (SELECT string_agg(t.name, ',') FROM tag t
+                     JOIN image_tag it ON t.id = it.tag_id
+                     WHERE it.image_id = i.id) AS tags,
+                    EXISTS (SELECT 1 FROM user_liked ul
+                            WHERE ul.image_id = i.id AND ul.uid = %s) AS liked
+                FROM image i
+                ORDER BY i.id
+                LIMIT %s OFFSET %s
+                """,
+                (uid, per_page, offset),
+            )
+            results = cursor.fetchall()
+    images = []
+    for row in results:
+        tags = row[2].split(",") if row[2] else []
+        images.append(MImage(filehash=row[0], tags=tags, id=row[1], like=row[3]))
+    return images
+
+
+def get_uncategorized_images_count():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM image i "
+                "WHERE NOT EXISTS (SELECT 1 FROM gallery_image gi WHERE gi.image_id = i.id)"
+            )
+            return cursor.fetchone()[0]
+
+
+def get_uncategorized_images(page, uid, per_page=30):
+    offset = (page - 1) * per_page
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    i.hash,
+                    i.id,
+                    (SELECT string_agg(t.name, ',') FROM tag t
+                     JOIN image_tag it ON t.id = it.tag_id
+                     WHERE it.image_id = i.id) AS tags,
+                    EXISTS (SELECT 1 FROM user_liked ul
+                            WHERE ul.image_id = i.id AND ul.uid = %s) AS liked
+                FROM image i
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM gallery_image gi WHERE gi.image_id = i.id
+                )
+                ORDER BY i.id
+                LIMIT %s OFFSET %s
+                """,
+                (uid, per_page, offset),
+            )
+            results = cursor.fetchall()
+    images = []
+    for row in results:
+        tags = row[2].split(",") if row[2] else []
+        images.append(MImage(filehash=row[0], tags=tags, id=row[1], like=row[3]))
+    return images
+
+
 def get_image_path_by_hash(image_hash):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
@@ -297,6 +416,60 @@ def get_image_tags(image_hash):
             tags = [row[0] for row in cursor.fetchall()]
     tags.sort()
     return tags
+
+
+# 搜索图片函数
+def search_images_by_tags(tags, exact_match):
+    global EXACTMATCH
+    EXACTMATCH = exact_match
+    start_time = time.time()
+    print(f"searching for tags: {tags}")
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            if exact_match:
+                # 精确匹配标签
+                placeholders = ", ".join(["%s"] * len(tags))
+                query = f"""
+                SELECT image.id, image.filepath
+                FROM image
+                JOIN image_tag ON image.id = image_tag.image_id
+                JOIN tag ON image_tag.tag_id = tag.id
+                WHERE tag.name IN ({placeholders})
+                GROUP BY image.id, image.filepath
+                HAVING COUNT(DISTINCT tag.id) = %s ORDER BY image.id;
+                """
+                cursor.execute(query, (*tags, len(tags)))
+                print("exact match")
+            else:
+                # 模糊匹配标签
+                exists_clauses = []
+                like_patterns = []
+                for tag in tags:
+                    exists_clauses.append(
+                        """
+                        EXISTS (
+                            SELECT 1
+                            FROM image_tag
+                            JOIN tag ON image_tag.tag_id = tag.id
+                            WHERE image.id = image_tag.image_id
+                            AND tag.name LIKE %s
+                        )
+                        """
+                    )
+                    like_patterns.append(f"%{tag}%")
+
+                query = f"""
+                    SELECT DISTINCT image.id, image.filepath
+                    FROM image
+                    WHERE {' AND '.join(exists_clauses)}
+                    ORDER BY image.id;
+                """
+                cursor.execute(query, like_patterns)
+                print("fuzzy match")
+
+            results = cursor.fetchall()
+    print(f"\n查询执行时间:{time.time()-start_time}")
+    return [calculate_image_hash(row[1]) for row in results if os.path.exists(row[1])]
 
 
 def get_image_id_by_hash(image_hash):
