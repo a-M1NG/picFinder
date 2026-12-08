@@ -343,3 +343,73 @@ function toggleDarkMode() {
         });
 }
 
+//添加标签到搜索框
+function addTag(seltags) {
+    const input = document.getElementById('tags');
+    if (input.value !== '' && input.value[input.value.length - 1] !== ',') {
+        input.value += ',';
+    }
+    input.value += seltags;
+    toggleClearIcon();
+    input.focus();
+}
+
+document.getElementById('searchForm').addEventListener('submit', function (event) {
+    event.preventDefault(); // 阻止默认提交
+
+    // 获取搜索词
+    const searchTerm = document.getElementById('tags').value.trim();
+    if (!searchTerm) return; // 如果搜索词为空，不跳转
+
+    // 获取复选框状态
+    const exactMatch = document.getElementById('exact_match').checked;
+    const nlpMatch = document.getElementById('nlp_match').checked;
+    const submitButton = this.querySelector('button[type="submit"]');
+    if (nlpMatch) {
+        const submitButton = this.querySelector('button[type="submit"]');
+        submitButton.innerHTML = `
+            <svg class="animate-spin w-5 text-gray-800" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+        `;
+        submitButton.disabled = true;
+        const loadingText = document.createElement('div');
+        loadingText.id = 'nlp-loading';
+        loadingText.className = 'w-full text-center mt-2 text-sm text-gray-700 dark:text-gray-200';
+        loadingText.textContent = '正在处理自然语言搜索，这可能需要一些时间...';
+
+        // 插入到搜索容器底部（搜索框外部）
+        const searchContainer = document.getElementById('searchContainer');
+        searchContainer.appendChild(loadingText);
+    }
+    // 构建查询参数
+    const params = new URLSearchParams();
+    params.append('tags', searchTerm);
+    if (exactMatch) params.append('exact_match', 'on');
+    if (nlpMatch) params.append('nlp_match', 'on');
+
+    // 跳转到目标 URL（如 /search?tags=xxx&exact_match=on&nlp_match=on）
+    window.location.href = `/search/?${params.toString()}`;
+});
+function toggleClearIcon() {
+    const input = document.getElementById('tags');
+    const clearIcon = document.getElementById('clear-icon');
+    if (input.value.trim() !== '') {
+        clearIcon.classList.remove('hidden'); // 显示清除图标
+    } else {
+        clearIcon.classList.add('hidden'); // 隐藏清除图标
+    }
+}
+
+window.onload = function () {
+    // 在页面加载时检查输入框是否为空
+    toggleClearIcon();
+};
+function clearInput() {
+    const input = document.getElementById('tags');
+    input.value = ''; // 清空输入框
+    toggleClearIcon(); // 更新清除图标的显示状态
+    input.focus(); // 将焦点返回到输入框
+}
+
