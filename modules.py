@@ -527,6 +527,54 @@ def add_tag_to_image(image_id, tag):
         conn.close()
 
 
+def is_user_like(image_id, uid):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM user_liked WHERE image_id = %s AND uid = %s",
+                (image_id, uid),
+            )
+            return cursor.fetchone() is not None
+
+
+def toggle_like_image(image_id, uid):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM user_liked WHERE image_id = %s AND uid = %s",
+                (image_id, uid),
+            )
+            if cursor.fetchone():
+                cursor.execute(
+                    "DELETE FROM user_liked WHERE image_id = %s AND uid = %s",
+                    (image_id, uid),
+                )
+            else:
+                cursor.execute(
+                    "INSERT INTO user_liked (image_id, uid) VALUES (%s, %s)",
+                    (image_id, uid),
+                )
+    print("like toggled")
+    return jsonify({"success": True})
+
+
+def fetch_user_liked(uid):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT i.hash, i.id
+                FROM user_liked ul
+                JOIN image i ON ul.image_id = i.id
+                WHERE ul.uid = %s
+                ORDER BY i.id
+                """,
+                (uid,),
+            )
+            results = cursor.fetchall()
+    return [MImage(row[0], get_image_tags(row[0]), row[1], True) for row in results]
+
+
 def fetch_user(username):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:

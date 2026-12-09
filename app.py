@@ -353,10 +353,23 @@ def remove_tag():
     return remove_tag_from_image(image_id, tag)
 
 
+@app.route("/toggle_like", methods=["POST"])
+def toggle_like():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    print(f"[操作] 用户 {current_user.username} 切换图片 {image_id} 的喜欢状态")
+    return toggle_like_image(image_id, current_user.id)
+
+
 @app.route("/toggle_darkmode", methods=["POST"])
 def toggle_darkmode():
     session["DarkMode"] = not session.get("DarkMode", False)
     return jsonify({"darkmode": session["DarkMode"]})
+
+
+@app.route("/view_all_liked_images", methods=["GET"])
+def view_all_liked_images():
+    pass
 
 
 # 404页面
