@@ -335,6 +335,24 @@ def logout():
     return redirect(url_for("login"))
 
 
+@app.route("/add_tag", methods=["POST"])
+def add_tag():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    tag = data.get("tag")
+    print(f"[操作] 用户 {current_user.username} 为图片 {image_id} 添加标签 '{tag}'")
+    return add_tag_to_image(image_id, tag)
+
+
+@app.route("/remove_tag", methods=["POST"])
+def remove_tag():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    tag = data.get("tag")
+    print(f"[操作] 用户 {current_user.username} 从图片 {image_id} 删除标签 '{tag}'")
+    return remove_tag_from_image(image_id, tag)
+
+
 @app.route("/toggle_darkmode", methods=["POST"])
 def toggle_darkmode():
     session["DarkMode"] = not session.get("DarkMode", False)

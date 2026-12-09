@@ -463,6 +463,70 @@ def get_image_id_by_hash(image_hash):
     return result[0] if result else None
 
 
+def remove_tag_from_image(image_id, tag):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            # Check if the tag exists
+            cursor.execute("SELECT id FROM tag WHERE name = %s", (tag,))
+            tag_result = cursor.fetchone()
+            if not tag_result:
+                print(f"[操作] 删除标签 - 失败: 标签 '{tag}' 不存在")
+                return jsonify({"success": False, "message": "Tag not found"})
+
+            tag_id = tag_result[0]
+            cursor.execute(
+                "DELETE FROM image_tag WHERE tag_id = %s AND image_id = %s",
+                (tag_id, image_id),
+            )
+            cursor.execute("SELECT 1 FROM image_tag WHERE tag_id = %s LIMIT 1", (tag_id,))
+            if cursor.fetchone() is None:
+                cursor.execute("DELETE FROM tag WHERE id = %s", (tag_id,))
+        conn.commit()
+        return jsonify({"success": True})
+    except psycopg.Error as e:
+        conn.rollback()
+        print(f"Error: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    finally:
+        conn.close()
+
+
+def add_tag_to_image(image_id, tag):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO tag (name) VALUES (%s) ON CONFLICT (name) DO NOTHING "
+                "RETURNING id",
+                (tag,),
+            )
+            tag_result = cursor.fetchone()
+            if tag_result:
+                tag_id = tag_result[0]
+            else:
+                cursor.execute("SELECT id FROM tag WHERE name = %s", (tag,))
+                tag_id = cursor.fetchone()[0]
+
+            cursor.execute(
+                "INSERT INTO image_tag (tag_id, image_id) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (tag_id, image_id),
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                print(f"[操作] 添加标签 - 失败: 图片 {image_id} 已存在标签 '{tag}'")
+                return jsonify({"success": False, "duplicate": True})
+        conn.commit()
+        return jsonify({"success": True})
+    except psycopg.Error as e:
+        conn.rollback()
+        print(f"Error: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    finally:
+        conn.close()
+
+
 def fetch_user(username):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
