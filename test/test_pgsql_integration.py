@@ -1,0 +1,130 @@
+import io
+import os
+import re
+import sys
+import urllib.parse
+
+import psycopg
+from flask_bcrypt import generate_password_hash
+from pgvector.psycopg import register_vector
+from PIL import Image
+from psycopg.rows import dict_row
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_ROOT)
+os.chdir(PROJECT_ROOT)
+
+import app as application
+import modules
+
+TEST_USER = "__pgsql_test_user__"
+TEST_USER_2 = "__pgsql_test_user_2__"
+TEST_PASSWORD = "pgsql-test-password"
+TEST_TAG = "__pgsql_test_tag__"
+TEST_GALLERY = "__pgsql_test_gallery__"
+UPLOAD_NAMES = [
+    "pgsql_test_upload",
+    "pgsql_test_batch_a",
+    "pgsql_test_batch_b",
+]
+
+
+def test_connection():
+    conn = psycopg.connect(**modules.DB_CONFIG, row_factory=dict_row)
+    register_vector(conn)
+    return conn
+
+
+def fetch_one(sql, params=()):
+    with test_connection() as conn:
+        return conn.execute(sql, params).fetchone()
+
+
+def fetch_all(sql, params=()):
+    with test_connection() as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def execute(sql, params=()):
+    with test_connection() as conn:
+        conn.execute(sql, params)
+
+
+def make_test_user():
+    execute("DELETE FROM users WHERE username = %s", (TEST_USER,))
+    password_hash = generate_password_hash(TEST_PASSWORD).decode("utf-8")
+    row = fetch_one(
+        "INSERT INTO users (username, password_hash) VALUES (%s, %s) RETURNING uid",
+        (TEST_USER, password_hash),
+    )
+    return row["uid"]
+
+
+def login(client):
+    page = client.get("/login")
+    match = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', page.get_data(as_text=True))
+    assert match, "登录页没有找到 CSRF token"
+    response = client.post(
+        "/login",
+        data={
+            "csrf_token": match.group(1),
+            "username": TEST_USER,
+            "password": TEST_PASSWORD,
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 302, response.status_code
+    assert response.headers["Location"].endswith("/")
+
+
+def cleanup(client=None):
+    if client is not None:
+        try:
+            client.get("/logout")
+        except Exception:
+            pass
+    for name in UPLOAD_NAMES:
+        execute("DELETE FROM image WHERE filepath = %s", (f"./upload/{name}.jpg",))
+        path = os.path.join(PROJECT_ROOT, "upload", f"{name}.jpg")
+        if os.path.exists(path):
+            os.remove(path)
+    execute("DELETE FROM tag WHERE name = %s", (TEST_TAG,))
+    execute(
+        "DELETE FROM gallery WHERE name = %s OR name = %s",
+        (TEST_GALLERY, TEST_GALLERY + "_renamed"),
+    )
+    execute("DELETE FROM users WHERE username = %s OR username = %s", (TEST_USER, TEST_USER_2))
+
+
+def test_schema():
+    version = fetch_one(
+        "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+    )["extversion"]
+    assert version == "1.0.0", version
+    column_type = fetch_one(
+        "SELECT format_type(atttypid, atttypmod) AS t FROM pg_attribute "
+        "WHERE attrelid = 'image'::regclass AND attname = 'embedding'"
+    )["t"]
+    assert column_type == "vector(640)", column_type
+    index = fetch_one(
+        "SELECT indexname FROM pg_indexes WHERE tablename = 'image' "
+        "AND indexname = 'image_embedding_hnsw_idx'"
+    )
+    assert index, "缺少 image_embedding_hnsw_idx"
+    print("schema ok")
+
+
+def main():
+    cleanup()
+    make_test_user()
+    client = application.app.test_client()
+    try:
+        login(client)
+        test_schema()
+        print("全部测试通过")
+    finally:
+        cleanup(client)
+
+
+if __name__ == "__main__":
+    main()
