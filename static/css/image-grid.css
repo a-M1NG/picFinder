@@ -1,0 +1,16 @@
+/* 自适应图片网格：列数由可用宽度和卡片最小宽度决定 */
+.image-grid {
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 375px), 1fr));
+    place-items: center;
+}
+
+/* 卡片宽度跟随网格列宽，最大宽度保持原有设计尺寸 */
+.image-card {
+    width: 100%;
+    max-width: 560px;
+    aspect-ratio: 2 / 1;
+    min-width: 0;
+    overflow: hidden;
+}
