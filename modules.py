@@ -330,6 +330,19 @@ def get_galleries_count():
             return cursor.fetchone()[0]
 
 
+def set_gallery_cover(image_id, gallery_name):
+    """Set the cover image for a gallery. Returns True if successful."""
+    if is_gallery_protected(gallery_name):
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE gallery SET cover_image_id = %s WHERE name = %s",
+                (image_id, gallery_name),
+            )
+            return cursor.rowcount > 0
+
+
 def get_all_gallery_names():
     """Return all real gallery names (excluding special virtual ones)."""
     with get_db_connection() as conn:
@@ -341,6 +354,79 @@ def get_all_gallery_names():
 
 def is_gallery_protected(gallery_name):
     return gallery_name in ("所有图片", "未归类", "上传图片")
+
+
+def rename_gallery(old_name, new_name):
+    if is_gallery_protected(old_name) or is_gallery_protected(new_name):
+        return False
+    if not new_name or not new_name.strip():
+        return False
+    new_name = new_name.strip()
+    if new_name in get_all_gallery_names():
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE gallery SET name = %s WHERE name = %s", (new_name, old_name)
+            )
+            return cursor.rowcount > 0
+
+
+def delete_gallery_by_name(gallery_name):
+    if is_gallery_protected(gallery_name):
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("DELETE FROM gallery WHERE name = %s", (gallery_name,))
+            return cursor.rowcount > 0
+
+
+def create_gallery_if_not_exists(gallery_name):
+    """Returns (gid, is_new) tuple. is_new is True only when a new gallery was created."""
+    if is_gallery_protected(gallery_name):
+        return None, False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT id FROM gallery WHERE name = %s", (gallery_name,))
+            row = cursor.fetchone()
+            if row:
+                return row[0], False
+            cursor.execute(
+                "INSERT INTO gallery (name) VALUES (%s) RETURNING id",
+                (gallery_name,),
+            )
+            return cursor.fetchone()[0], True
+
+
+def add_image_to_gallery(image_id, gallery_name):
+    if is_gallery_protected(gallery_name):
+        return False
+    gid, _ = create_gallery_if_not_exists(gallery_name)
+    if gid is None:
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO gallery_image (image_id, gallery_id) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (image_id, gid),
+            )
+            if cursor.rowcount == 0:
+                return "duplicate"
+            return True
+
+
+def remove_image_from_gallery(image_id, gallery_name):
+    if is_gallery_protected(gallery_name):
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM gallery_image gi USING gallery g "
+                "WHERE gi.gallery_id = g.id AND g.name = %s AND gi.image_id = %s",
+                (gallery_name, image_id),
+            )
+            return cursor.rowcount > 0
 
 
 def get_image_path_by_hash(image_hash):

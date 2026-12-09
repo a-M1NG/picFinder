@@ -108,6 +108,158 @@ def get_original_image(image_hash):
     return send_file(file_path)
 
 
+@app.route("/rename_gallery", methods=["POST"])
+@login_required
+def rename_gallery_route():
+    data = request.get_json()
+    old_name = data.get("old_name", "").strip()
+    new_name = data.get("new_name", "").strip()
+    if not old_name or not new_name:
+        print(f"[操作] 用户 {current_user.username} 重命名相册 - 失败: 名称不能为空")
+        return jsonify({"success": False, "message": "名称不能为空"})
+    if is_gallery_protected(old_name):
+        print(
+            f"[操作] 用户 {current_user.username} 重命名相册 '{old_name}' - 失败: 受保护的相册不可修改"
+        )
+        return jsonify({"success": False, "message": "受保护的相册不可修改"})
+    if rename_gallery(old_name, new_name):
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(
+            f"[操作] 用户 {current_user.username} 将相册 '{old_name}' 重命名为 '{new_name}' - 成功"
+        )
+        return jsonify({"success": True, "message": "相册已重命名"})
+    print(
+        f"[操作] 用户 {current_user.username} 重命名相册 '{old_name}' - 失败: 名称可能已存在"
+    )
+    return jsonify({"success": False, "message": "重命名失败，名称可能已存在"})
+
+
+@app.route("/delete_gallery", methods=["POST"])
+@login_required
+def delete_gallery_route():
+    data = request.get_json()
+    gallery_name = data.get("gallery_name", "").strip()
+    if not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 删除相册 - 失败: 相册名不能为空")
+        return jsonify({"success": False, "message": "相册名不能为空"})
+    if is_gallery_protected(gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 删除相册 '{gallery_name}' - 失败: 受保护的相册不可删除"
+        )
+        return jsonify({"success": False, "message": "受保护的相册不可删除"})
+    if delete_gallery_by_name(gallery_name):
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(f"[操作] 用户 {current_user.username} 删除相册 '{gallery_name}' - 成功")
+        return jsonify({"success": True, "message": "相册已删除"})
+    print(
+        f"[操作] 用户 {current_user.username} 删除相册 '{gallery_name}' - 失败: 相册不存在"
+    )
+    return jsonify({"success": False, "message": "相册不存在"})
+
+
+@app.route("/add_image_to_gallery", methods=["POST"])
+@login_required
+def add_image_to_gallery_route():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_id or not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 添加到相册 - 失败: 参数不完整")
+        return jsonify({"success": False, "message": "参数不完整"})
+    if is_gallery_protected(gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 添加到相册 '{gallery_name}' - 失败: 受保护的相册"
+        )
+        return jsonify({"success": False, "message": "不能添加到受保护的相册"})
+    result = add_image_to_gallery(image_id, gallery_name)
+    if result == "duplicate":
+        print(
+            f"[操作] 用户 {current_user.username} 将图片 {image_id} 添加到相册 '{gallery_name}' - 失败: 已在该相册中"
+        )
+        return jsonify(
+            {"success": False, "duplicate": True, "message": "图片已在该相册中"}
+        )
+    if result:
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(
+            f"[操作] 用户 {current_user.username} 将图片 {image_id} 添加到相册 '{gallery_name}' - 成功"
+        )
+        return jsonify({"success": True, "message": "已添加到相册"})
+    print(
+        f"[操作] 用户 {current_user.username} 将图片 {image_id} 添加到相册 '{gallery_name}' - 失败"
+    )
+    return jsonify({"success": False, "message": "添加失败"})
+
+
+@app.route("/remove_image_from_gallery", methods=["POST"])
+@login_required
+def remove_image_from_gallery_route():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_id or not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 从相册移除图片 - 失败: 参数不完整")
+        return jsonify({"success": False, "message": "参数不完整"})
+    if remove_image_from_gallery(image_id, gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 从相册 '{gallery_name}' 移除图片 {image_id} - 成功"
+        )
+        return jsonify({"success": True, "message": "已从相册中移除"})
+    print(
+        f"[操作] 用户 {current_user.username} 从相册 '{gallery_name}' 移除图片 {image_id} - 失败"
+    )
+    return jsonify({"success": False, "message": "移除失败"})
+
+
+@app.route("/set_gallery_cover", methods=["POST"])
+@login_required
+def set_gallery_cover_route():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_id or not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 设置封面 - 失败: 参数不完整")
+        return jsonify({"success": False, "message": "参数不完整"})
+    if set_gallery_cover(image_id, gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 设置相册 '{gallery_name}' 封面为图片 {image_id} - 成功"
+        )
+        return jsonify({"success": True, "message": "封面已更新"})
+    print(f"[操作] 用户 {current_user.username} 设置相册 '{gallery_name}' 封面 - 失败")
+    return jsonify({"success": False, "message": "设置封面失败"})
+
+
+@app.route("/create_gallery", methods=["POST"])
+@login_required
+def create_gallery_route():
+    data = request.get_json()
+    name = data.get("name", "").strip()
+    if not name:
+        print(f"[操作] 用户 {current_user.username} 创建相册 - 失败: 名称不能为空")
+        return jsonify({"success": False, "message": "相册名不能为空"})
+    if is_gallery_protected(name):
+        print(
+            f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 失败: 受保护的名称"
+        )
+        return jsonify({"success": False, "message": "不能使用此名称"})
+    gid, is_new = create_gallery_if_not_exists(name)
+    if gid and is_new:
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 成功")
+        return jsonify({"success": True, "message": "相册已创建", "gallery_id": gid})
+    if gid and not is_new:
+        print(
+            f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 失败: 名称已存在"
+        )
+        return jsonify({"success": False, "message": "相册名字已存在"})
+    print(f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 失败")
+    return jsonify({"success": False, "message": "创建失败"})
+
+
 # 登录页面路由
 @app.route("/login", methods=["GET", "POST"])
 def login():
