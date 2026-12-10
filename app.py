@@ -78,6 +78,90 @@ def index():
     )
 
 
+latest_results = []
+latest_search_tags = ""
+
+
+# 搜索图片路由
+@app.route("/search/", methods=["POST", "GET"])
+@login_required
+def search():
+    global latest_results, latest_search_tags
+    session["PHONEUA"] = is_phone(request)
+
+    # 获取当前页码，默认为第1页
+    page = request.args.get("page", 1, type=int)
+    per_page = IMG_PER_PG  # 每页显示的图片数量，可根据需要调整
+    tags = request.args.get("tags", "").strip()
+    prev_exact = session.get("EXACTMATCH", False)
+    prev_nlp = session.get("NLP_MATCH", False)
+    exact_match = "exact_match" in request.args
+    nlp_match = "nlp_match" in request.args
+    # print(exact_match, nlp_match)
+    # nlp_match = "nlp_match" in request.form  # 更简单的检查方式
+    # exact_match = "exact_match" in request.form
+    session.update({"NLP_MATCH": nlp_match, "EXACTMATCH": exact_match})
+
+    # tags = request.form.get("tags", "").strip()
+
+    if not tags:
+        return redirect(url_for("index"))
+    if not tags == latest_search_tags or (
+        prev_exact != exact_match or prev_nlp != nlp_match
+    ):
+        latest_results = search_images_by_tags(tags.split(","), exact_match)
+
+        latest_search_tags = tags
+
+    # 分页逻辑
+    total_images = len(latest_results)
+    total_pages = (total_images + per_page - 1) // per_page  # 计算总页数
+    # page = min(page, total_pages)
+    start_idx = (page - 1) * per_page
+    end_idx = start_idx + per_page
+    images_paginated = latest_results[start_idx:end_idx]  # 获取当前页的图片
+
+    images = [
+        MImage(
+            image_id,
+            get_image_tags(image_id),
+            get_image_id_by_hash(image_id),
+            is_user_like(get_image_id_by_hash(image_id), current_user.id),
+        )
+        for image_id in images_paginated
+    ]
+    if not images:
+        return render_template(
+            "results.html",
+            images=None,  # 传递空的images列表
+            Username=current_user.username,
+            init_tags=latest_search_tags,
+            exactmatch=session.get("EXACTMATCH", False),
+            nlpsearch=session.get("NLP_MATCH", False),
+            darkmode=session.get("DarkMode", True),
+        )
+
+    start_page = max(page - 1, 1)
+    end_page = min(page + 1, total_pages)
+    # 确保页码不超过总页数
+    return render_template(
+        "results.html",
+        images=images,  # 传递当前页的图片列表
+        Username=current_user.username,
+        init_tags=latest_search_tags,
+        exactmatch=session.get("EXACTMATCH", False),
+        phoneua=session.get("PHONEUA", False),
+        current_page=page,  # 当前页码
+        total_pages=total_pages,  # 总页数
+        start_page=start_page,  # 分页的起始页
+        end_page=end_page,  # 分页的结束页
+        total_count=total_images,  # 总图片数量
+        darkmode=session.get("DarkMode", True),
+        nlpsearch=session.get("NLP_MATCH", False),
+        search_endpoint="search",
+    )
+
+
 # 图片缩放并展示路由
 @app.route("/images/<image_hash>/")
 @login_required
