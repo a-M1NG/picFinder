@@ -299,6 +299,73 @@ def login():
     )
 
 
+# 管理页面路由 (添加用户)
+@app.route("/admin", methods=["GET"])
+@login_required
+def admin():
+    return render_template(
+        "admin.html",
+        Username=current_user.username,
+        users=fetch_users(),
+        darkmode=session.get("DarkMode", True),
+        nlpsearch=session.get("NLP_MATCH", False),
+        exactmatch=session.get("EXACTMATCH", False),
+        images=fetch_user_liked(current_user.id),
+    )
+
+
+@app.route("/register", methods=["POST"])
+@login_required
+def add_user():
+    data = request.get_json()
+    username = data.get("username")
+    password = data.get("password")
+    print(f"用户请求注册, 用户名: {username}, 密码: {password}")
+    if not username or not password:
+        print(
+            f"[操作] 管理员 {current_user.username} 添加用户 - 失败: 用户名或密码为空"
+        )
+        return jsonify({"success": False, "message": "用户名或密码不能为空"})
+    else:
+        if add_user_to_db(username, password):
+            print(f"[操作] 管理员 {current_user.username} 添加用户 '{username}' - 成功")
+            return jsonify(
+                {
+                    "success": True,
+                    "message": f"已添加用户{username}",
+                    "user": fetch_user(username),
+                }
+            )
+        else:
+            print(
+                f"[操作] 管理员 {current_user.username} 添加用户 '{username}' - 失败: 用户名已存在"
+            )
+            flash(f"用户名 {username} 已存在", "danger")
+            return jsonify({"success": False, "message": "用户名已存在"})
+
+
+@app.route("/delete_user", methods=["POST"])
+@login_required
+def delete_user_route():
+    if request.is_json:
+        data = request.get_json()
+        user_id = data.get("user_id")
+        if not user_id:
+            print(f"[操作] 管理员 {current_user.username} 删除用户 - 失败: 用户ID为空")
+            return jsonify({"success": False, "message": "用户ID不能为空"})
+        if remove_user_from_db(user_id):
+            print(f"[操作] 管理员 {current_user.username} 删除用户 ID={user_id} - 成功")
+            return jsonify({"success": True, "message": "用户已删除"})
+        else:
+            print(
+                f"[操作] 管理员 {current_user.username} 删除用户 ID={user_id} - 失败: 用户不存在"
+            )
+            return jsonify({"success": False, "message": "用户不存在"})
+    else:
+        flash("非法请求", "danger")
+        return redirect(url_for("admin"))
+
+
 @app.route("/delete_image", methods=["POST"])
 @login_required
 def delete_image_route():
@@ -370,6 +437,20 @@ def toggle_darkmode():
 @app.route("/view_all_liked_images", methods=["GET"])
 def view_all_liked_images():
     pass
+
+
+def add_user_to_db(username: str, password: str):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO users (username, password_hash) VALUES (%s, %s) "
+                "ON CONFLICT (username) DO NOTHING",
+                (
+                    username,
+                    bcrypt.generate_password_hash(password).decode("utf-8"),
+                ),
+            )
+            return cursor.rowcount > 0
 
 
 # 404页面

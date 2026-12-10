@@ -558,6 +558,14 @@ def toggle_like_image(image_id, uid):
     return jsonify({"success": True})
 
 
+def fetch_users():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT uid, username, password_hash FROM users")
+            results = cursor.fetchall()
+    return [User(*row) for row in results]
+
+
 def fetch_user_liked(uid):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
@@ -586,3 +594,11 @@ def fetch_user(username):
     return {"id": result[0], "username": result[1]}
 
 
+def remove_user_from_db(user_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM users WHERE uid = %s", (user_id,))
+            if cursor.fetchone() is None:
+                return False
+            cursor.execute("DELETE FROM users WHERE uid = %s", (user_id,))
+            return cursor.rowcount > 0
