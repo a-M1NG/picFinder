@@ -78,6 +78,90 @@ def index():
     )
 
 
+latest_results = []
+latest_search_tags = ""
+
+
+# 搜索图片路由
+@app.route("/search/", methods=["POST", "GET"])
+@login_required
+def search():
+    global latest_results, latest_search_tags
+    session["PHONEUA"] = is_phone(request)
+
+    # 获取当前页码，默认为第1页
+    page = request.args.get("page", 1, type=int)
+    per_page = IMG_PER_PG  # 每页显示的图片数量，可根据需要调整
+    tags = request.args.get("tags", "").strip()
+    prev_exact = session.get("EXACTMATCH", False)
+    prev_nlp = session.get("NLP_MATCH", False)
+    exact_match = "exact_match" in request.args
+    nlp_match = "nlp_match" in request.args
+    # print(exact_match, nlp_match)
+    # nlp_match = "nlp_match" in request.form  # 更简单的检查方式
+    # exact_match = "exact_match" in request.form
+    session.update({"NLP_MATCH": nlp_match, "EXACTMATCH": exact_match})
+
+    # tags = request.form.get("tags", "").strip()
+
+    if not tags:
+        return redirect(url_for("index"))
+    if not tags == latest_search_tags or (
+        prev_exact != exact_match or prev_nlp != nlp_match
+    ):
+        latest_results = search_images_by_tags(tags.split(","), exact_match)
+
+        latest_search_tags = tags
+
+    # 分页逻辑
+    total_images = len(latest_results)
+    total_pages = (total_images + per_page - 1) // per_page  # 计算总页数
+    # page = min(page, total_pages)
+    start_idx = (page - 1) * per_page
+    end_idx = start_idx + per_page
+    images_paginated = latest_results[start_idx:end_idx]  # 获取当前页的图片
+
+    images = [
+        MImage(
+            image_id,
+            get_image_tags(image_id),
+            get_image_id_by_hash(image_id),
+            is_user_like(get_image_id_by_hash(image_id), current_user.id),
+        )
+        for image_id in images_paginated
+    ]
+    if not images:
+        return render_template(
+            "results.html",
+            images=None,  # 传递空的images列表
+            Username=current_user.username,
+            init_tags=latest_search_tags,
+            exactmatch=session.get("EXACTMATCH", False),
+            nlpsearch=session.get("NLP_MATCH", False),
+            darkmode=session.get("DarkMode", True),
+        )
+
+    start_page = max(page - 1, 1)
+    end_page = min(page + 1, total_pages)
+    # 确保页码不超过总页数
+    return render_template(
+        "results.html",
+        images=images,  # 传递当前页的图片列表
+        Username=current_user.username,
+        init_tags=latest_search_tags,
+        exactmatch=session.get("EXACTMATCH", False),
+        phoneua=session.get("PHONEUA", False),
+        current_page=page,  # 当前页码
+        total_pages=total_pages,  # 总页数
+        start_page=start_page,  # 分页的起始页
+        end_page=end_page,  # 分页的结束页
+        total_count=total_images,  # 总图片数量
+        darkmode=session.get("DarkMode", True),
+        nlpsearch=session.get("NLP_MATCH", False),
+        search_endpoint="search",
+    )
+
+
 # 图片缩放并展示路由
 @app.route("/images/<image_hash>/")
 @login_required
@@ -106,6 +190,181 @@ def get_original_image(image_hash):
         abort(404)
     print("getting original image")
     return send_file(file_path)
+
+
+@app.route("/gallery/")
+@login_required
+def gallery():
+    page = request.args.get("page", 1, type=int)
+    sort_by = request.args.get("sort", "name")
+    if sort_by not in ("name", "created"):
+        sort_by = "name"
+    order = request.args.get("order", "desc" if sort_by == "created" else "asc")
+    if order not in ("asc", "desc"):
+        order = "asc"
+    per_page = 12
+    all_galleries = get_all_galleries(sort_by, order)
+    total = len(all_galleries)
+    offset = (page - 1) * per_page
+    galleries = all_galleries[offset : offset + per_page]
+    total_pages = (total + per_page - 1) // per_page  # 计算总页数
+    if page > total_pages:
+        # 如果请求的页码超过总页数，重定向到最后一页
+        return redirect(url_for("gallery", page=total_pages, sort=sort_by, order=order))
+    start_page = max(page - 2, 1)
+    end_page = min(page + 2, total_pages)
+    return render_template(
+        "gallery.html",
+        Username=current_user.username,
+        init_tags="",
+        ingallery=False,
+        galleries=galleries,
+        phoneua=is_phone(request),
+        total_pages=total_pages,
+        current_page=page,
+        start_page=start_page,
+        end_page=end_page,
+        nlpsearch=session.get("NLP_MATCH", False),
+        exactmatch=session.get("EXACTMATCH", False),
+        darkmode=session.get("DarkMode", True),
+        sort_by=sort_by,
+        order=order,
+    )
+
+
+@app.route("/gallery-<gallery_name>/")
+@login_required
+def into_gallery(gallery_name):
+    is_special = is_gallery_protected(gallery_name)
+    if not is_special and not isGalleyExist(gallery_name):
+        abort(404)
+
+    current_page = request.args.get("page", 1, type=int)
+    images_per_page = IMG_PER_PG
+
+    if gallery_name == "所有图片":
+        total_images = get_all_images_count()
+        images = get_all_images(current_page, current_user.id, images_per_page)
+    elif gallery_name == "未归类":
+        total_images = get_uncategorized_images_count()
+        images = get_uncategorized_images(
+            current_page, current_user.id, images_per_page
+        )
+    else:
+        total_images = get_gallery_images_count(gallery_name)
+        images = get_gallery_images(
+            gallery_name, current_page, current_user.id, images_per_page
+        )
+
+    print(f"gallery_name: {gallery_name}, total_images: {total_images}")
+
+    if total_images == 0:
+        total_pages = 1
+    else:
+        total_pages = (total_images + images_per_page - 1) // images_per_page
+        if current_page > total_pages:
+            return redirect(
+                url_for("into_gallery", gallery_name=gallery_name, page=total_pages)
+            )
+        if total_images % images_per_page == 0:
+            total_pages = max(total_pages - 1, 1)
+    print(total_pages)
+
+    start_page = max(current_page - 1, 1)
+    end_page = min(current_page + 1, total_pages)
+
+    return render_template(
+        "gallery.html",
+        Username=current_user.username,
+        gallery_name=gallery_name,
+        ingallery=True,
+        is_special=is_special,
+        init_tags="",
+        images=images,
+        current_page=current_page,
+        total_pages=total_pages,
+        start_page=start_page,
+        end_page=end_page,
+        phoneua=is_phone(request),
+        total_count=total_images,
+        nlpsearch=session.get("NLP_MATCH", False),
+        exactmatch=session.get("EXACTMATCH", False),
+        darkmode=session.get("DarkMode", True),
+    )
+
+
+@app.route("/galleries/<gallery_name>/")
+@login_required
+def get_galleries(page, per_page) -> list[str]:
+    offset = (page - 1) * per_page
+    # Use ALL_GALLERIES to get the gallery names
+    return ALL_GALLERIES[offset : offset + per_page]
+
+
+@app.route("/gallery_cover/<gallery_name>/")
+@login_required
+def get_gallery_cover(gallery_name):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            # Prefer the explicitly set cover image
+            cursor.execute(
+                "SELECT i.hash FROM image i JOIN gallery g ON i.id = g.cover_image_id "
+                "WHERE g.name = %s",
+                (gallery_name,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                # Fall back to first image in gallery
+                cursor.execute(
+                    "SELECT i.hash FROM image i JOIN gallery_image gi ON i.id = gi.image_id "
+                    "JOIN gallery g ON gi.gallery_id = g.id WHERE g.name = %s LIMIT 1",
+                    (gallery_name,),
+                )
+                row = cursor.fetchone()
+    if not row:
+        return send_file("static/imgs/sample1.jpg")
+    filehash = row[0]
+    filepath = get_cache_image_path(filehash, 1000, 1000)
+    if not filepath or not os.path.exists(filepath):
+        return send_file("static/imgs/sample1.jpg")
+
+    response = make_response(send_file(filepath, mimetype="image/webp"))
+    response.cache_control.no_cache = True
+    return response
+
+
+@app.route("/get_galleries")
+@login_required
+def get_galleries_json():
+    names = get_all_gallery_names()
+    return jsonify({"galleries": names})
+
+
+@app.route("/api/galleries")
+@login_required
+def api_galleries():
+    page = request.args.get("page", 1, type=int)
+    sort_by = request.args.get("sort", "name")
+    if sort_by not in ("name", "created"):
+        sort_by = "name"
+    order = request.args.get("order", "desc" if sort_by == "created" else "asc")
+    if order not in ("asc", "desc"):
+        order = "asc"
+    per_page = 12
+    all_galleries = get_all_galleries(sort_by, order)
+    total = len(all_galleries)
+    total_pages = max((total + per_page - 1) // per_page, 1)
+    offset = (page - 1) * per_page
+    galleries = all_galleries[offset : offset + per_page]
+    return jsonify(
+        {
+            "galleries": galleries,
+            "total_pages": total_pages,
+            "current_page": page,
+            "sort_by": sort_by,
+            "order": order,
+        }
+    )
 
 
 @app.route("/rename_gallery", methods=["POST"])
