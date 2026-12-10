@@ -316,6 +316,162 @@ def get_gallery_images(gallery_name, page, uid, per_page=30):
     return images
 
 
+def isGalleyExist(gallery_name):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            # Check if gallery row exists at all
+            cursor.execute("SELECT id FROM gallery WHERE name = %s", (gallery_name,))
+            if not cursor.fetchone():
+                return False
+            # If has images, verify at least one file exists on disk
+            cursor.execute(
+                "SELECT i.hash FROM image i JOIN gallery_image gi ON i.id = gi.image_id "
+                "JOIN gallery g ON gi.gallery_id = g.id WHERE g.name = %s LIMIT 1",
+                (gallery_name,),
+            )
+            row = cursor.fetchone()
+    if not row:
+        return False
+    return os.path.exists(get_image_path_by_hash(row[0]))
+
+
+def get_all_galleries(sort_by="name", order="asc") -> list[dict]:
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            direction = "DESC" if order == "desc" else "ASC"
+            if sort_by == "created":
+                query = (
+                    "SELECT g.name, COUNT(gi.image_id) FROM gallery g "
+                    "LEFT JOIN gallery_image gi ON g.id = gi.gallery_id "
+                    f"GROUP BY g.id, g.name ORDER BY g.id {direction}"
+                )
+            else:
+                query = (
+                    "SELECT g.name, COUNT(gi.image_id) FROM gallery g "
+                    "LEFT JOIN gallery_image gi ON g.id = gi.gallery_id "
+                    f"GROUP BY g.id, g.name "
+                    f'ORDER BY g.name COLLATE "zh_CN.UTF-8" {direction}'
+                )
+            cursor.execute(query)
+            results = cursor.fetchall()
+    gals = [
+        {"name": row[0], "image_count": row[1]}
+        for row in results
+        if isGalleyExist(row[0]) and not is_gallery_protected(row[0])
+    ]
+    gals = [gal for gal in gals if gal["name"] not in IGNORE_GALLERIES_NAMES]
+    print(f"galleries: {gals}")
+    return gals
+
+
+def get_galleries_count():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) FROM gallery WHERE name NOT IN ('上传图片')"
+            )
+            return cursor.fetchone()[0]
+
+
+def set_gallery_cover(image_id, gallery_name):
+    """Set the cover image for a gallery. Returns True if successful."""
+    if is_gallery_protected(gallery_name):
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE gallery SET cover_image_id = %s WHERE name = %s",
+                (image_id, gallery_name),
+            )
+            return cursor.rowcount > 0
+
+
+def get_all_gallery_names():
+    """Return all real gallery names (excluding special virtual ones)."""
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT name FROM gallery ORDER BY name")
+            results = cursor.fetchall()
+    return [row[0] for row in results if not is_gallery_protected(row[0])]
+
+
+def is_gallery_protected(gallery_name):
+    return gallery_name in ("所有图片", "未归类", "上传图片")
+
+
+def rename_gallery(old_name, new_name):
+    if is_gallery_protected(old_name) or is_gallery_protected(new_name):
+        return False
+    if not new_name or not new_name.strip():
+        return False
+    new_name = new_name.strip()
+    if new_name in get_all_gallery_names():
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE gallery SET name = %s WHERE name = %s", (new_name, old_name)
+            )
+            return cursor.rowcount > 0
+
+
+def delete_gallery_by_name(gallery_name):
+    if is_gallery_protected(gallery_name):
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("DELETE FROM gallery WHERE name = %s", (gallery_name,))
+            return cursor.rowcount > 0
+
+
+def create_gallery_if_not_exists(gallery_name):
+    """Returns (gid, is_new) tuple. is_new is True only when a new gallery was created."""
+    if is_gallery_protected(gallery_name):
+        return None, False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT id FROM gallery WHERE name = %s", (gallery_name,))
+            row = cursor.fetchone()
+            if row:
+                return row[0], False
+            cursor.execute(
+                "INSERT INTO gallery (name) VALUES (%s) RETURNING id",
+                (gallery_name,),
+            )
+            return cursor.fetchone()[0], True
+
+
+def add_image_to_gallery(image_id, gallery_name):
+    if is_gallery_protected(gallery_name):
+        return False
+    gid, _ = create_gallery_if_not_exists(gallery_name)
+    if gid is None:
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO gallery_image (image_id, gallery_id) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (image_id, gid),
+            )
+            if cursor.rowcount == 0:
+                return "duplicate"
+            return True
+
+
+def remove_image_from_gallery(image_id, gallery_name):
+    if is_gallery_protected(gallery_name):
+        return False
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM gallery_image gi USING gallery g "
+                "WHERE gi.gallery_id = g.id AND g.name = %s AND gi.image_id = %s",
+                (gallery_name, image_id),
+            )
+            return cursor.rowcount > 0
+
+
 def get_all_images_count():
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
@@ -480,6 +636,126 @@ def get_image_id_by_hash(image_hash):
     return result[0] if result else None
 
 
+def remove_tag_from_image(image_id, tag):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            # Check if the tag exists
+            cursor.execute("SELECT id FROM tag WHERE name = %s", (tag,))
+            tag_result = cursor.fetchone()
+            if not tag_result:
+                print(f"[操作] 删除标签 - 失败: 标签 '{tag}' 不存在")
+                return jsonify({"success": False, "message": "Tag not found"})
+
+            tag_id = tag_result[0]
+            cursor.execute(
+                "DELETE FROM image_tag WHERE tag_id = %s AND image_id = %s",
+                (tag_id, image_id),
+            )
+            cursor.execute("SELECT 1 FROM image_tag WHERE tag_id = %s LIMIT 1", (tag_id,))
+            if cursor.fetchone() is None:
+                cursor.execute("DELETE FROM tag WHERE id = %s", (tag_id,))
+        conn.commit()
+        return jsonify({"success": True})
+    except psycopg.Error as e:
+        conn.rollback()
+        print(f"Error: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    finally:
+        conn.close()
+
+
+def add_tag_to_image(image_id, tag):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO tag (name) VALUES (%s) ON CONFLICT (name) DO NOTHING "
+                "RETURNING id",
+                (tag,),
+            )
+            tag_result = cursor.fetchone()
+            if tag_result:
+                tag_id = tag_result[0]
+            else:
+                cursor.execute("SELECT id FROM tag WHERE name = %s", (tag,))
+                tag_id = cursor.fetchone()[0]
+
+            cursor.execute(
+                "INSERT INTO image_tag (tag_id, image_id) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (tag_id, image_id),
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                print(f"[操作] 添加标签 - 失败: 图片 {image_id} 已存在标签 '{tag}'")
+                return jsonify({"success": False, "duplicate": True})
+        conn.commit()
+        return jsonify({"success": True})
+    except psycopg.Error as e:
+        conn.rollback()
+        print(f"Error: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    finally:
+        conn.close()
+
+
+def is_user_like(image_id, uid):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM user_liked WHERE image_id = %s AND uid = %s",
+                (image_id, uid),
+            )
+            return cursor.fetchone() is not None
+
+
+def toggle_like_image(image_id, uid):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM user_liked WHERE image_id = %s AND uid = %s",
+                (image_id, uid),
+            )
+            if cursor.fetchone():
+                cursor.execute(
+                    "DELETE FROM user_liked WHERE image_id = %s AND uid = %s",
+                    (image_id, uid),
+                )
+            else:
+                cursor.execute(
+                    "INSERT INTO user_liked (image_id, uid) VALUES (%s, %s)",
+                    (image_id, uid),
+                )
+    print("like toggled")
+    return jsonify({"success": True})
+
+
+def fetch_users():
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT uid, username, password_hash FROM users")
+            results = cursor.fetchall()
+    return [User(*row) for row in results]
+
+
+def fetch_user_liked(uid):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT i.hash, i.id
+                FROM user_liked ul
+                JOIN image i ON ul.image_id = i.id
+                WHERE ul.uid = %s
+                ORDER BY i.id
+                """,
+                (uid,),
+            )
+            results = cursor.fetchall()
+    return [MImage(row[0], get_image_tags(row[0]), row[1], True) for row in results]
+
+
 def fetch_user(username):
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
@@ -491,3 +767,11 @@ def fetch_user(username):
     return {"id": result[0], "username": result[1]}
 
 
+def remove_user_from_db(user_id):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM users WHERE uid = %s", (user_id,))
+            if cursor.fetchone() is None:
+                return False
+            cursor.execute("DELETE FROM users WHERE uid = %s", (user_id,))
+            return cursor.rowcount > 0

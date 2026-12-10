@@ -36,6 +36,9 @@ bcrypt = Bcrypt(app)  # 用于加密密码
 login_manager = LoginManager(app)
 login_manager.login_view = "login"
 HOSTS = ["192.168.137.1", "127.0.0.1", "118.202.40.143"]
+ALL_GALLERIES = get_all_galleries()
+
+
 @app.after_request
 def add_cache_headers(response):
     if "static/" in request.path:
@@ -105,6 +108,158 @@ def get_original_image(image_hash):
     return send_file(file_path)
 
 
+@app.route("/rename_gallery", methods=["POST"])
+@login_required
+def rename_gallery_route():
+    data = request.get_json()
+    old_name = data.get("old_name", "").strip()
+    new_name = data.get("new_name", "").strip()
+    if not old_name or not new_name:
+        print(f"[操作] 用户 {current_user.username} 重命名相册 - 失败: 名称不能为空")
+        return jsonify({"success": False, "message": "名称不能为空"})
+    if is_gallery_protected(old_name):
+        print(
+            f"[操作] 用户 {current_user.username} 重命名相册 '{old_name}' - 失败: 受保护的相册不可修改"
+        )
+        return jsonify({"success": False, "message": "受保护的相册不可修改"})
+    if rename_gallery(old_name, new_name):
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(
+            f"[操作] 用户 {current_user.username} 将相册 '{old_name}' 重命名为 '{new_name}' - 成功"
+        )
+        return jsonify({"success": True, "message": "相册已重命名"})
+    print(
+        f"[操作] 用户 {current_user.username} 重命名相册 '{old_name}' - 失败: 名称可能已存在"
+    )
+    return jsonify({"success": False, "message": "重命名失败，名称可能已存在"})
+
+
+@app.route("/delete_gallery", methods=["POST"])
+@login_required
+def delete_gallery_route():
+    data = request.get_json()
+    gallery_name = data.get("gallery_name", "").strip()
+    if not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 删除相册 - 失败: 相册名不能为空")
+        return jsonify({"success": False, "message": "相册名不能为空"})
+    if is_gallery_protected(gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 删除相册 '{gallery_name}' - 失败: 受保护的相册不可删除"
+        )
+        return jsonify({"success": False, "message": "受保护的相册不可删除"})
+    if delete_gallery_by_name(gallery_name):
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(f"[操作] 用户 {current_user.username} 删除相册 '{gallery_name}' - 成功")
+        return jsonify({"success": True, "message": "相册已删除"})
+    print(
+        f"[操作] 用户 {current_user.username} 删除相册 '{gallery_name}' - 失败: 相册不存在"
+    )
+    return jsonify({"success": False, "message": "相册不存在"})
+
+
+@app.route("/add_image_to_gallery", methods=["POST"])
+@login_required
+def add_image_to_gallery_route():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_id or not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 添加到相册 - 失败: 参数不完整")
+        return jsonify({"success": False, "message": "参数不完整"})
+    if is_gallery_protected(gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 添加到相册 '{gallery_name}' - 失败: 受保护的相册"
+        )
+        return jsonify({"success": False, "message": "不能添加到受保护的相册"})
+    result = add_image_to_gallery(image_id, gallery_name)
+    if result == "duplicate":
+        print(
+            f"[操作] 用户 {current_user.username} 将图片 {image_id} 添加到相册 '{gallery_name}' - 失败: 已在该相册中"
+        )
+        return jsonify(
+            {"success": False, "duplicate": True, "message": "图片已在该相册中"}
+        )
+    if result:
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(
+            f"[操作] 用户 {current_user.username} 将图片 {image_id} 添加到相册 '{gallery_name}' - 成功"
+        )
+        return jsonify({"success": True, "message": "已添加到相册"})
+    print(
+        f"[操作] 用户 {current_user.username} 将图片 {image_id} 添加到相册 '{gallery_name}' - 失败"
+    )
+    return jsonify({"success": False, "message": "添加失败"})
+
+
+@app.route("/remove_image_from_gallery", methods=["POST"])
+@login_required
+def remove_image_from_gallery_route():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_id or not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 从相册移除图片 - 失败: 参数不完整")
+        return jsonify({"success": False, "message": "参数不完整"})
+    if remove_image_from_gallery(image_id, gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 从相册 '{gallery_name}' 移除图片 {image_id} - 成功"
+        )
+        return jsonify({"success": True, "message": "已从相册中移除"})
+    print(
+        f"[操作] 用户 {current_user.username} 从相册 '{gallery_name}' 移除图片 {image_id} - 失败"
+    )
+    return jsonify({"success": False, "message": "移除失败"})
+
+
+@app.route("/set_gallery_cover", methods=["POST"])
+@login_required
+def set_gallery_cover_route():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_id or not gallery_name:
+        print(f"[操作] 用户 {current_user.username} 设置封面 - 失败: 参数不完整")
+        return jsonify({"success": False, "message": "参数不完整"})
+    if set_gallery_cover(image_id, gallery_name):
+        print(
+            f"[操作] 用户 {current_user.username} 设置相册 '{gallery_name}' 封面为图片 {image_id} - 成功"
+        )
+        return jsonify({"success": True, "message": "封面已更新"})
+    print(f"[操作] 用户 {current_user.username} 设置相册 '{gallery_name}' 封面 - 失败")
+    return jsonify({"success": False, "message": "设置封面失败"})
+
+
+@app.route("/create_gallery", methods=["POST"])
+@login_required
+def create_gallery_route():
+    data = request.get_json()
+    name = data.get("name", "").strip()
+    if not name:
+        print(f"[操作] 用户 {current_user.username} 创建相册 - 失败: 名称不能为空")
+        return jsonify({"success": False, "message": "相册名不能为空"})
+    if is_gallery_protected(name):
+        print(
+            f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 失败: 受保护的名称"
+        )
+        return jsonify({"success": False, "message": "不能使用此名称"})
+    gid, is_new = create_gallery_if_not_exists(name)
+    if gid and is_new:
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 成功")
+        return jsonify({"success": True, "message": "相册已创建", "gallery_id": gid})
+    if gid and not is_new:
+        print(
+            f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 失败: 名称已存在"
+        )
+        return jsonify({"success": False, "message": "相册名字已存在"})
+    print(f"[操作] 用户 {current_user.username} 创建相册 '{name}' - 失败")
+    return jsonify({"success": False, "message": "创建失败"})
+
+
 # 登录页面路由
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -144,6 +299,73 @@ def login():
     )
 
 
+# 管理页面路由 (添加用户)
+@app.route("/admin", methods=["GET"])
+@login_required
+def admin():
+    return render_template(
+        "admin.html",
+        Username=current_user.username,
+        users=fetch_users(),
+        darkmode=session.get("DarkMode", True),
+        nlpsearch=session.get("NLP_MATCH", False),
+        exactmatch=session.get("EXACTMATCH", False),
+        images=fetch_user_liked(current_user.id),
+    )
+
+
+@app.route("/register", methods=["POST"])
+@login_required
+def add_user():
+    data = request.get_json()
+    username = data.get("username")
+    password = data.get("password")
+    print(f"用户请求注册, 用户名: {username}, 密码: {password}")
+    if not username or not password:
+        print(
+            f"[操作] 管理员 {current_user.username} 添加用户 - 失败: 用户名或密码为空"
+        )
+        return jsonify({"success": False, "message": "用户名或密码不能为空"})
+    else:
+        if add_user_to_db(username, password):
+            print(f"[操作] 管理员 {current_user.username} 添加用户 '{username}' - 成功")
+            return jsonify(
+                {
+                    "success": True,
+                    "message": f"已添加用户{username}",
+                    "user": fetch_user(username),
+                }
+            )
+        else:
+            print(
+                f"[操作] 管理员 {current_user.username} 添加用户 '{username}' - 失败: 用户名已存在"
+            )
+            flash(f"用户名 {username} 已存在", "danger")
+            return jsonify({"success": False, "message": "用户名已存在"})
+
+
+@app.route("/delete_user", methods=["POST"])
+@login_required
+def delete_user_route():
+    if request.is_json:
+        data = request.get_json()
+        user_id = data.get("user_id")
+        if not user_id:
+            print(f"[操作] 管理员 {current_user.username} 删除用户 - 失败: 用户ID为空")
+            return jsonify({"success": False, "message": "用户ID不能为空"})
+        if remove_user_from_db(user_id):
+            print(f"[操作] 管理员 {current_user.username} 删除用户 ID={user_id} - 成功")
+            return jsonify({"success": True, "message": "用户已删除"})
+        else:
+            print(
+                f"[操作] 管理员 {current_user.username} 删除用户 ID={user_id} - 失败: 用户不存在"
+            )
+            return jsonify({"success": False, "message": "用户不存在"})
+    else:
+        flash("非法请求", "danger")
+        return redirect(url_for("admin"))
+
+
 @app.route("/delete_image", methods=["POST"])
 @login_required
 def delete_image_route():
@@ -180,10 +402,55 @@ def logout():
     return redirect(url_for("login"))
 
 
+@app.route("/add_tag", methods=["POST"])
+def add_tag():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    tag = data.get("tag")
+    print(f"[操作] 用户 {current_user.username} 为图片 {image_id} 添加标签 '{tag}'")
+    return add_tag_to_image(image_id, tag)
+
+
+@app.route("/remove_tag", methods=["POST"])
+def remove_tag():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    tag = data.get("tag")
+    print(f"[操作] 用户 {current_user.username} 从图片 {image_id} 删除标签 '{tag}'")
+    return remove_tag_from_image(image_id, tag)
+
+
+@app.route("/toggle_like", methods=["POST"])
+def toggle_like():
+    data = request.get_json()
+    image_id = data.get("image_id")
+    print(f"[操作] 用户 {current_user.username} 切换图片 {image_id} 的喜欢状态")
+    return toggle_like_image(image_id, current_user.id)
+
+
 @app.route("/toggle_darkmode", methods=["POST"])
 def toggle_darkmode():
     session["DarkMode"] = not session.get("DarkMode", False)
     return jsonify({"darkmode": session["DarkMode"]})
+
+
+@app.route("/view_all_liked_images", methods=["GET"])
+def view_all_liked_images():
+    pass
+
+
+def add_user_to_db(username: str, password: str):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO users (username, password_hash) VALUES (%s, %s) "
+                "ON CONFLICT (username) DO NOTHING",
+                (
+                    username,
+                    bcrypt.generate_password_hash(password).decode("utf-8"),
+                ),
+            )
+            return cursor.rowcount > 0
 
 
 # 404页面
