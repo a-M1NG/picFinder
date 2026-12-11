@@ -114,6 +114,51 @@ def test_schema():
     print("schema ok")
 
 
+def test_pages(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    response = client.get("/gallery/")
+    assert response.status_code == 200
+    response = client.get("/api/galleries")
+    assert response.status_code == 200
+    galleries = response.get_json()["galleries"]
+    names = {gallery["name"] for gallery in galleries}
+    assert "animals" in names and "computer" in names, names
+    response = client.get("/gallery-所有图片/")
+    assert response.status_code == 200
+    first = fetch_one("SELECT hash FROM image ORDER BY id LIMIT 1")
+    assert first["hash"] in response.get_data(as_text=True)
+    response = client.get("/gallery-computer/")
+    assert response.status_code == 200
+    print("pages ok")
+
+
+def test_image_endpoints(client):
+    first = fetch_one("SELECT id, hash FROM image ORDER BY id LIMIT 1")
+    response = client.get(f"/images/{first['hash']}/")
+    assert response.status_code == 200
+    assert response.mimetype == "image/webp"
+    response = client.get(f"/original/{first['hash']}/")
+    assert response.status_code == 200
+    response = client.get(f"/get_image_tags/{first['hash']}/")
+    assert response.status_code == 200
+    tags = response.get_json()["tags"]
+    assert tags
+    print("image endpoints ok")
+    return first, tags
+
+
+def test_tag_search(client, first, tags):
+    query = urllib.parse.urlencode({"tags": tags[0], "exact_match": "on"})
+    response = client.get(f"/search/?{query}")
+    assert response.status_code == 200
+    assert first["hash"] in response.get_data(as_text=True)
+    query = urllib.parse.urlencode({"tags": tags[0][:4]})
+    response = client.get(f"/search/?{query}")
+    assert response.status_code == 200
+    print("tag search ok")
+
+
 def main():
     cleanup()
     make_test_user()
@@ -121,6 +166,9 @@ def main():
     try:
         login(client)
         test_schema()
+        test_pages(client)
+        first, tags = test_image_endpoints(client)
+        test_tag_search(client, first, tags)
         print("全部测试通过")
     finally:
         cleanup(client)
