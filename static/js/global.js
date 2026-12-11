@@ -649,3 +649,251 @@ function deleteImage(imageId) {
     });
 }
 
+function toggleGalleryMenu(galleryName, event) {
+    event.stopPropagation();
+    // Close any other open menus
+    document.querySelectorAll('.more-menu').forEach(menu => {
+        if (menu.id !== 'gallery-menu-' + galleryName) {
+            menu.classList.add('hidden');
+        }
+    });
+    const menu = document.getElementById('gallery-menu-' + galleryName);
+    if (!menu) return;
+    menu.classList.toggle('hidden');
+    if (!menu.classList.contains('hidden')) {
+        setTimeout(() => {
+            const handler = function (e) {
+                if (!menu.contains(e.target)) {
+                    menu.classList.add('hidden');
+                    document.removeEventListener('click', handler);
+                }
+            };
+            document.addEventListener('click', handler);
+        }, 0);
+    }
+}
+
+function renameGallery(oldName) {
+    showPrompt('修改相册名称', { defaultValue: oldName, placeholder: '输入新的相册名称' }, function (newName) {
+        if (!newName || newName.trim() === '' || newName.trim() === oldName) return;
+        var evId = 'rename-gal-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        // showToast('正在重命名相册...', 'loading', { id: evId });
+        fetch('/rename_gallery', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ old_name: oldName, new_name: newName.trim() })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success) {
+                    showToast('相册已重命名', 'success', { id: evId, replace: true });
+                    setTimeout(function () { location.reload(); }, 800);
+                }
+                else { showToast(d.message || '重命名失败', 'error', { id: evId, replace: true }); }
+            })
+            .catch(function (e) { console.error(e); showToast('发生错误', 'error', { id: evId, replace: true }); });
+    });
+}
+
+function deleteGallery(galleryName) {
+    showConfirm('确定要删除相册 "' + galleryName + '" 吗？图片不会被删除，将移至未归类。', function (ok) {
+        if (!ok) return;
+        var evId = 'del-gal-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        // showToast('正在删除相册...', 'loading', { id: evId });
+        fetch('/delete_gallery', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gallery_name: galleryName })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success) {
+                    showToast('相册已删除', 'success', { id: evId, replace: true, duration: 1500 });
+                    var card = document.querySelector('[data-gallery-name="' + galleryName.replace(/"/g, '&quot;') + '"]');
+                    if (card) {
+                        card.style.transition = 'opacity 0.3s ease, transform 0.3s ease';
+                        card.style.opacity = '0';
+                        card.style.transform = 'scale(0.95)';
+                        setTimeout(function () {
+                            card.remove();
+                            // Refill from next page if available
+                            if (typeof PAGE_STATE !== 'undefined' && PAGE_STATE.currentPage < PAGE_STATE.totalPages) {
+                                var remaining = document.querySelectorAll('[data-gallery-name]');
+                                if (remaining.length < 12) {
+                                    var nextPage = PAGE_STATE.currentPage + 1;
+                                    fetch('/api/galleries?page=' + nextPage + '&sort=' + PAGE_STATE.sortBy + '&order=' + PAGE_STATE.order)
+                                        .then(function (r) { return r.json(); })
+                                        .then(function (data) {
+                                            if (data.galleries && data.galleries.length > 0) {
+                                                appendGalleryCard(data.galleries[0]);
+                                                PAGE_STATE.totalPages = data.total_pages;
+                                            }
+                                        });
+                                }
+                            }
+                        }, 300);
+                    }
+                }
+                else { showToast(d.message || '删除失败', 'error', { id: evId, replace: true }); }
+            })
+            .catch(function (e) { console.error(e); showToast('发生错误', 'error', { id: evId, replace: true }); });
+    });
+}
+
+function appendGalleryCard(gallery) {
+    var grid = document.querySelector('.flex.flex-wrap.-mx-4');
+    if (!grid) return;
+    var coverUrl = '/gallery_cover/' + encodeURIComponent(gallery.name) + '/';
+    var galleryUrl = '/gallery-' + encodeURIComponent(gallery.name) + '/';
+    // Build gallery more menu
+    var menuHtml = '<div id="gallery-menu-' + gallery.name + '" class="more-menu hidden absolute right-0 top-full mt-2 w-40 bg-white dark:bg-gray-700 rounded-xl shadow-lg border border-gray-200 dark:border-gray-600 py-1 z-50">' +
+        '<button onclick="event.stopPropagation(); renameGallery(\'' + gallery.name + '\')" class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans">修改名称</button>' +
+        '<button onclick="event.stopPropagation(); deleteGallery(\'' + gallery.name + '\')" class="w-full text-left px-4 py-2 text-sm text-red-500 hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans">删除相册</button>' +
+        '</div>';
+    var coverContent = gallery.image_count === 0
+        ? '<div class="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-700"><span class="text-lg font-semibold text-gray-400 dark:text-gray-500">空相册</span></div>'
+        : '<img src="' + coverUrl + '" class="object-cover w-full h-full">';
+    var html = '<div data-gallery-name="' + gallery.name + '" class="w-1/2 md:w-1/4 xl:w-1/6 px-4 mb-8 relative group smooth--trans" style="opacity:0;transform:scale(0.95);transition:opacity 0.3s ease,transform 0.3s ease">' +
+        '<div class="aspect-square rounded-lg overflow-hidden shadow-lg dark:shadow-md dark:shadow-zinc-500 smooth--trans cursor-pointer relative group/cover">' +
+        '<a href="' + galleryUrl + '" class="block w-full h-full group-hover/cover:opacity-75 smooth--trans">' + coverContent + '</a>' +
+        '<div class="absolute bottom-3 right-3 z-10">' +
+        '<button onclick="toggleGalleryMenu(\'' + gallery.name + '\', event)" class="group/more w-8 h-8 hover:w-[80px] rounded-full bg-black/40 hover:bg-black/60 opacity-0 group-hover/cover:opacity-100 flex items-center overflow-hidden transition-all duration-300 ease-in-out pl-6">' +
+        '<span class="whitespace-nowrap text-white text-sm opacity-0 group-hover/more:opacity-100 transition-opacity duration-150">更多</span>' +
+        '<img src="../static/imgs/more_vert.svg" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex-shrink-0"></button>' + menuHtml + '</div>' +
+        '</div>' +
+        '<div class="mt-2 text-lg font-bold text-center w-auto"><a href="' + galleryUrl + '">' +
+        '<span class="cursor-pointer smooth--trans text-gray-600 dark:text-gray-400 hover:underline hover:text-gray-500 dark:hover:text-gray-300">' + gallery.name + '</span></a></div></div>';
+    var addBtn = grid.querySelector('.flex.justify-center.mt-4');
+    var temp = document.createElement('div');
+    temp.innerHTML = html;
+    var newCard = temp.firstElementChild;
+    if (addBtn) {
+        grid.insertBefore(newCard, addBtn);
+    } else {
+        grid.appendChild(newCard);
+    }
+    // Animate in
+    requestAnimationFrame(function () {
+        newCard.style.opacity = '1';
+        newCard.style.transform = 'scale(1)';
+    });
+}
+
+function removeImageFromGallery(imageId, galleryName) {
+    showConfirm('确定要从 "' + galleryName + '" 中移除此图片吗？', function (ok) {
+        if (!ok) return;
+        var menu = document.getElementById('more-menu-' + imageId);
+        if (menu) menu.classList.add('hidden');
+        var evId = 'rm-img-gal-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        // showToast('正在移除图片...', 'loading', { id: evId });
+        fetch('/remove_image_from_gallery', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image_id: imageId, gallery_name: galleryName })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success) {
+                    showToast('图片已移除', 'success', { id: evId, replace: true });
+                    setTimeout(function () { location.reload(); }, 800);
+                } else { showToast(d.message || '移除失败', 'error', { id: evId, replace: true }); }
+            })
+            .catch(function (e) { console.error(e); showToast('发生错误', 'error', { id: evId, replace: true }); });
+    });
+}
+
+function showGalleryInput(imageId) {
+    // Close image more menu
+    var menu = document.getElementById('more-menu-' + imageId);
+    if (menu) menu.classList.add('hidden');
+    // Fetch gallery names for autocomplete, then show styled prompt
+    fetch('/get_galleries')
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            var existingNames = d.galleries || [];
+            showPrompt('添加到相册', {
+                placeholder: '输入相册名称',
+                suggestions: existingNames,
+                showCreateIfNew: true,
+                createLabel: '创建并添加该图片到相册'
+            }, function (galleryName) {
+                if (!galleryName || !galleryName.trim()) return;
+                var name = galleryName.trim();
+                var isNew = existingNames.indexOf(name) === -1;
+                submitAddToGallery(imageId, name, isNew);
+            });
+        });
+}
+
+function submitAddToGallery(imageId, galleryName, isNew) {
+    var evId = 'add-to-gal-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    var loadingMsg = isNew ? '正在创建相册并添加图片...' : '正在添加到相册...';
+    showToast(loadingMsg, 'loading', { id: evId });
+    fetch('/add_image_to_gallery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_id: imageId, gallery_name: galleryName })
+    })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            if (d.success) {
+                var successMsg = isNew ? '已创建相册并添加图片' : '已添加到相册';
+                showToast(successMsg, 'success', { id: evId, replace: true });
+            } else if (d.duplicate) {
+                showToast('图片已在该相册中', 'info', { id: evId, replace: true });
+            } else {
+                showToast(d.message || '添加失败', 'error', { id: evId, replace: true });
+            }
+        })
+        .catch(function (e) {
+            console.error('Error adding to gallery:', e);
+            showToast('发生错误', 'error', { id: evId, replace: true });
+        });
+}
+
+function setGalleryCover(imageId, galleryName) {
+    const menu = document.getElementById('more-menu-' + imageId);
+    if (menu) menu.classList.add('hidden');
+    var evId = 'set-cover-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    // showToast('正在设置封面...', 'loading', { id: evId });
+    fetch('/set_gallery_cover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_id: imageId, gallery_name: galleryName })
+    })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showToast('封面已更新', 'success', { id: evId, replace: true });
+            } else {
+                showToast(data.message || '设置封面失败', 'error', { id: evId, replace: true });
+            }
+        })
+        .catch(error => {
+            console.error('Error setting cover:', error);
+            showToast('发生错误，请稍后再试', 'error', { id: evId, replace: true });
+        });
+}
+
+function createGallery() {
+    showPrompt('创建新相册', { placeholder: '输入新相册名称' }, function (name) {
+        if (!name || name.trim() === '') return;
+        var evId = 'create-gal-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        // showToast('正在创建相册...', 'loading', { id: evId });
+        fetch('/create_gallery', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name.trim() })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success) {
+                    showToast('相册已创建', 'success', { id: evId, replace: true });
+                    setTimeout(function () { location.href = '/gallery-' + encodeURIComponent(name.trim()) + '/'; }, 800);
+                }
+                else { showToast(d.message || '创建失败', 'error', { id: evId, replace: true }); }
+            })
+            .catch(function (e) { console.error(e); showToast('发生错误', 'error', { id: evId, replace: true }); });
+    });
+}
+

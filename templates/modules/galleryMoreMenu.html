@@ -1,0 +1,10 @@
+<div id="gallery-menu-{{ gallery_name }}" class="more-menu hidden absolute bottom-10 right-0 bg-white dark:bg-gray-700 rounded-lg shadow-lg py-1 z-50 min-w-[140px] border border-gray-300 dark:border-gray-700">
+  {% if not is_special %}
+  <button onclick="event.stopPropagation(); renameGallery('{{ gallery_name }}')" class="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans text-gray-800 dark:text-gray-200">
+    修改名称
+  </button>
+  <button onclick="event.stopPropagation(); deleteGallery('{{ gallery_name }}')" class="w-full px-4 py-2 text-left text-sm text-red-500 hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans">
+    删除相册
+  </button>
+  {% endif %}
+</div>
