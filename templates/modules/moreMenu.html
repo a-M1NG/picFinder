@@ -1,0 +1,20 @@
+<div id="more-menu-{{ id }}" class="more-menu hidden absolute bottom-10 right-0 bg-white dark:bg-gray-700 rounded-lg shadow-lg py-1 z-50 min-w-[150px] border border-gray-300 dark:border-gray-700">
+  <button onclick="event.stopPropagation(); toggleLike({{ id }}); document.getElementById('more-menu-{{ id }}').classList.add('hidden')" class="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans text-gray-800 dark:text-gray-200">
+    <span id="like-text-{{ id }}">{% if like %}已喜欢{% else %}喜欢{% endif %}</span>
+  </button>
+  <button onclick="event.stopPropagation(); deleteImage({{ id }})" class="w-full px-4 py-2 text-left text-sm text-red-500 hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans">
+    删除图片
+  </button>
+  <div class="border-t border-gray-200 dark:border-gray-600 my-1"></div>
+  <button onclick="event.stopPropagation(); showGalleryInput({{ id }})" class="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans text-gray-800 dark:text-gray-200">
+    添加到相册
+  </button>
+  {% if gallery_name is defined and gallery_name and gallery_name != '所有图片' and gallery_name != '未归类' and gallery_name != '上传图片' %}
+  <button onclick="event.stopPropagation(); setGalleryCover({{ id }}, '{{ gallery_name }}')" class="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans text-gray-800 dark:text-gray-200">
+    设为封面
+  </button>
+  <button onclick="event.stopPropagation(); removeImageFromGallery({{ id }}, '{{ gallery_name }}')" class="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-600 smooth--trans text-gray-800 dark:text-gray-200">
+    从当前相册中删除
+  </button>
+  {% endif %}
+</div>
