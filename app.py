@@ -26,10 +26,31 @@ from tqdm import trange
 from modules import *
 from werkzeug.serving import WSGIRequestHandler
 from werkzeug.utils import secure_filename
+import torch
+import open_clip
+import numpy as np
 from PIL import Image
 
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 app = Flask(__name__)
+from multilingual_clip import pt_multilingual_clip
+import transformers
+import traceback
+
+text_model = pt_multilingual_clip.MultilingualCLIP.from_pretrained(
+    "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+)
+tokenizer = transformers.AutoTokenizer.from_pretrained(
+    "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+)
+image_model, _, preprocess = open_clip.create_model_and_transforms(
+    "ViT-B-16-plus-240", pretrained=OPENCLIP_WEIGHTS
+)
+print(text_model is None)
+print("PostgreSQL 向量检索已就绪")
+print("ready to perform nlp search")
+
+
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
 app.secret_key = "supersecret"
 bcrypt = Bcrypt(app)  # 用于加密密码
