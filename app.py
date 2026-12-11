@@ -60,6 +60,31 @@ HOSTS = ["192.168.137.1", "127.0.0.1", "118.202.40.143"]
 ALL_GALLERIES = get_all_galleries()
 
 
+def search_by_text(text, top_k=20, top_p=0.18):
+    # 使用 tokenizer 生成 tokenized 输入，并转移到相同的设备
+    global text_model, tokenizer
+    if text_model is None or tokenizer is None:
+        print("重新加载 M-CLIP 模型和 tokenizer")
+        text_model = pt_multilingual_clip.MultilingualCLIP.from_pretrained(
+            "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+        )
+        tokenizer = transformers.AutoTokenizer.from_pretrained(
+            "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+        )
+    with torch.no_grad():
+        res = text_model.forward(text, tokenizer)
+    # 将向量转换为 numpy 数组，并提取第一维的向量
+    vector = res.cpu().numpy()[0]
+
+    # 在 pgvector 中按余弦相似度搜索最相似的图片
+    ids, scores = search_similar_images(vector, top_k)
+    filtered = [(image_id, score) for image_id, score in zip(ids, scores) if score >= top_p]
+    filtered_I = [image_id for image_id, _ in filtered]
+    filtered_D = [score for _, score in filtered]
+
+    return filtered_I, filtered_D
+
+
 @app.after_request
 def add_cache_headers(response):
     if "static/" in request.path:
@@ -130,7 +155,23 @@ def search():
     if not tags == latest_search_tags or (
         prev_exact != exact_match or prev_nlp != nlp_match
     ):
-        latest_results = search_images_by_tags(tags.split(","), exact_match)
+        if nlp_match:
+            print(f"使用自然语言搜索 {tags}")
+            try:
+                idxs, scores = search_by_text(tags, TOP_K, TOP_P)
+                latest_results = [get_image_hash_by_id(int(i)) for i in idxs]
+                # remove None
+                latest_results = [i for i in latest_results if i is not None]
+                print(
+                    f"res: {[(int(idxs[i]),float(scores[i])) for i in range(len(idxs))]}"
+                )
+            except Exception as e:
+                print("自然语言搜索失败，已切换回标签搜索", e)
+                print("".join(traceback.format_tb(e.__traceback__)))
+                session["NLP_MATCH"] = False
+                latest_results = search_images_by_tags(tags.split(","), exact_match)
+        else:
+            latest_results = search_images_by_tags(tags.split(","), exact_match)
 
         latest_search_tags = tags
 
