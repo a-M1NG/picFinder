@@ -159,6 +159,75 @@ def test_tag_search(client, first, tags):
     print("tag search ok")
 
 
+def test_tag_crud(client, first):
+    response = client.post(
+        "/add_tag", json={"image_id": first["id"], "tag": TEST_TAG}
+    )
+    assert response.get_json()["success"], response.get_json()
+    tags = client.get(f"/get_image_tags/{first['hash']}/").get_json()["tags"]
+    assert TEST_TAG in tags
+    response = client.post(
+        "/remove_tag", json={"image_id": first["id"], "tag": TEST_TAG}
+    )
+    assert response.get_json()["success"], response.get_json()
+    tags = client.get(f"/get_image_tags/{first['hash']}/").get_json()["tags"]
+    assert TEST_TAG not in tags
+    print("tag crud ok")
+
+
+def test_like(client, first):
+    response = client.post("/toggle_like", json={"image_id": first["id"]})
+    assert response.get_json()["success"]
+    assert fetch_one(
+        "SELECT 1 FROM user_liked WHERE image_id = %s", (first["id"],)
+    )
+    response = client.post("/toggle_like", json={"image_id": first["id"]})
+    assert response.get_json()["success"]
+    assert not fetch_one(
+        "SELECT 1 FROM user_liked WHERE image_id = %s", (first["id"],)
+    )
+    ids = [row["id"] for row in fetch_all("SELECT id FROM image ORDER BY id LIMIT 3")]
+    response = client.post("/batch_toggle_like", json={"image_ids": ids})
+    assert response.get_json()["count"] == 3, response.get_json()
+    execute("DELETE FROM user_liked WHERE image_id = ANY(%s)", (ids,))
+    print("like ok")
+
+
+def test_gallery_crud(client, first):
+    response = client.post("/create_gallery", json={"name": TEST_GALLERY})
+    assert response.get_json()["success"], response.get_json()
+    ids = [row["id"] for row in fetch_all("SELECT id FROM image ORDER BY id LIMIT 3")]
+    response = client.post(
+        "/batch_add_to_gallery",
+        json={"image_ids": ids, "gallery_name": TEST_GALLERY},
+    )
+    assert response.get_json()["count"] == 3, response.get_json()
+    response = client.post(
+        "/set_gallery_cover",
+        json={"image_id": first["id"], "gallery_name": TEST_GALLERY},
+    )
+    assert response.get_json()["success"], response.get_json()
+    response = client.get(f"/gallery-{TEST_GALLERY}/")
+    assert response.status_code == 200
+    response = client.post(
+        "/batch_remove_from_gallery",
+        json={"image_ids": ids, "gallery_name": TEST_GALLERY},
+    )
+    assert response.get_json()["count"] == 3, response.get_json()
+    new_name = TEST_GALLERY + "_renamed"
+    response = client.post(
+        "/rename_gallery", json={"old_name": TEST_GALLERY, "new_name": new_name}
+    )
+    assert response.get_json()["success"], response.get_json()
+    response = client.post("/delete_gallery", json={"gallery_name": new_name})
+    assert response.get_json()["success"], response.get_json()
+    assert not fetch_one(
+        "SELECT 1 FROM gallery WHERE name = %s OR name = %s",
+        (TEST_GALLERY, new_name),
+    )
+    print("gallery crud ok")
+
+
 def main():
     cleanup()
     make_test_user()
@@ -169,6 +238,9 @@ def main():
         test_pages(client)
         first, tags = test_image_endpoints(client)
         test_tag_search(client, first, tags)
+        test_tag_crud(client, first)
+        test_like(client, first)
+        test_gallery_crud(client, first)
         print("全部测试通过")
     finally:
         cleanup(client)
