@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN" {%if darkmode %}class="dark" {% endif %}>
+
+
+<head>
+    <meta charset="UTF-8">
+    <link href="../static/css/main.css" rel="stylesheet">
+    <link href="../static/css/image-grid.css?v=2" rel="stylesheet">
+    <link rel="shortcut icon" href="../static/imgs/admin.svg" type="image/x-icon">
+    <title>管理页</title>
+    <style>
+        @keyframes zoom {
+            from {
+                transform: scale(0)
+            }
+
+            to {
+                transform: scale(1)
+            }
+        }
+
+        /* 关闭按钮样式 */
+
+        .close {
+            position: absolute;
+            top: 15px;
+            right: 35px;
+            color: #fff;
+            font-size: 40px;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+
+        .close:hover,
+        .close:focus {
+            color: #bbb;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        /* 响应式调整 */
+
+        @media only screen and (max-width: 700px) {
+            .modal-content {
+                width: 100%;
+            }
+        }
+
+        .tags {
+            margin-top: 10px;
+            text-align: center;
+        }
+
+        .tag {
+            display: inline-block;
+            background-color: #f1f1f1;
+            border-radius: 5px;
+            padding: 5px 10px;
+            margin: 5px;
+            font-size: 14px;
+        }
+
+
+        /* Hide scrollbar arrows */
+
+        /* Scrollbar track */
+
+        ::-webkit-scrollbar-track {
+            background-color: transparent;
+            /* Transparent track background */
+        }
+
+        /* Scrollbar thumb (the draggable part) */
+
+        ::-webkit-scrollbar-thumb {
+            background-color: rgba(103, 103, 103, 0.721);
+            /* Semi-transparent thumb */
+            border-radius: 10px;
+            /* Rounded corners */
+        }
+
+        ::-webkit-scrollbar {
+            width: 6px;
+            /* Set scrollbar width */
+            background-color: transparent;
+            /* Transparent background for scrollbar */
+        }
+
+        /* Hide scrollbar arrows */
+
+        ::-webkit-scrollbar-button {
+            display: none;
+            /* Hide the up and down arrows */
+        }
+
+        /* 隐藏滚动条但保留占位 */
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+            /* 隐藏滚动条 */
+        }
+
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            /* IE和Edge */
+            scrollbar-width: none;
+            /* Firefox */
+        }
+    </style>
+</head>
+
+<body class="bg-gradient-custom font-sans_light dark:font-sans_light smooth--trans2 flex flex-col min-h-screen">
+    {% include './modules/navBar.html' %}
+    <div id="message" class="mb-4"></div>
+
+    <div class="flex-grow px-5 smooth--trans">
+        <div class="relative flex-grow justify-center items-center top-20">
+
+            <p class="text-5xl font-semibold text-gray-800 dark:text-gray-200 text-center mb-10">欢迎, {{ Username }}!</p>
+            {% if images %}
+            <div class="flex justify-center items-center top-20">
+                <div class="flex flex-col items-center justify-center cursor-default">
+                    <p class="text-center text-4xl font-light font-sans_light text-blue-300 dark:text-blue-300 hover:text-blue-500 dark:hover:text-gray-200 smooth--trans">
+                        您喜欢的图片</p>
+                    <div class="flex items-center gap-4 mt-2">
+                        <button id="multiselect-toggle-btn" onclick="toggleMultiSelectMode()"
+                                class="px-5 py-2 rounded-full bg-white/80 dark:bg-gray-700/80 backdrop-blur-sm border border-gray-300 dark:border-gray-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-gray-700 dark:text-gray-300 font-semibold text-sm smooth--trans flex items-center gap-2">
+                            <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            多选
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="selection-toolbar" class="flex items-center justify-center gap-2 mt-3 h-10"></div>
+            <div class="flex-grow px-5 smooth--trans">
+                <div class="container px-8 py-8 mb-10 max-w-none">
+                    {% if images %}
+                    <div id="image_grid"
+                        class="image-grid">
+                        {% for image in images %}
+                        <!-- reuse the template -->
+                        {% include './modules/imageCard.html' %}
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <!-- Display "No Results" when no images found -->
+                    <div class="flex flex-col items-center justify-center text-center">
+                        <p class="text-2xl font-semibold text-gray-600 dark:text-gray-300">对于给定的关键字"{{init_tags}}"无结果
+                        </p>
+                        <a href="{{ url_for('index') }}"
+                            class="mt-4 px-6 py-2 text-white bg-blue-500 hover:bg-blue-600 rounded-full smooth--trans">
+                            返回
+                        </a>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% else %}
+            <p
+                class="text-center cursor-default text-4xl font-light font-sans_light text-blue-300 dark:text-blue-300 hover:text-blue-400 dark:hover:text-gray-200 smooth--trans">
+                您暂时没有喜欢的图片，去浏览一下吧~</p>
+            {% endif %}
+
+            {% if Username == 'admin' %}
+            <div class="flex-grow px-5 smooth--trans">
+                <div class="px-8 py-8 my-28 max-w-none mx-64">
+                    <div class="flex justify-center items-center top-20">
+                        <p class="text-5xl font-medium text-gray-700 dark:text-gray-300">用户管理</p>
+                    </div>
+                    <div class="mt-4 bg-white dark:bg-gray-800 p-4 rounded-lg shadow-md smooth--trans">
+                        <ul class="space-y-4" id="userList">
+                            {% for user in users %}
+                            <li
+                                class="flex p-3 rounded-lg items-center justify-between bg-white dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 smooth--trans">
+                                <span class="text-gray-800 dark:text-gray-200 text-xl cursor-default">{{ user.username
+                                    }}</span>
+                                <div class="space-x-2">
+                                    {%if user.username != 'admin'%}
+                                    <button onclick="deleteUser('{{ user.id }}')"
+                                        class="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg">删除用户</button>
+                                    {%else%}
+                                    <!--“当前用户”-->
+                                    <button
+                                        class="px-3 py-1 bg-gray-400 drak:bg-gray-600 text-white rounded-lg cursor-default">当前用户</button>
+                                    {%endif%}
+                                </div>
+                            </li>
+                            {% endfor %}
+                            <!--添加用户逻辑-->
+                            <li class='flex items-center justify-center'>
+                                <button id="addUserBtn" onclick="addUser()"
+                                    class="px-4 py-2 w-20 h-full text-2xl bg-blue-500 text-white rounded-full hover:bg-blue-600 smooth--trans">
+                                    +
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    <div id="myModal" class="modal" onclick="closeModal(event)">
+        <span class="close" onclick="closeModal()">&times;</span>
+        <img class="modal-content" id="modalImage">
+        <div id="tagsContainer" class="tags"></div>
+    </div>
+    <script src="../static/js/global.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const userList = document.getElementById('userList');
+
+            // 添加用户（双输入框弹窗）
+            window.addUser = function () {
+                showPrompt('添加用户', {
+                    placeholder: '输入用户名',
+                    secondField: {
+                        placeholder: '输入密码',
+                        type: 'password'
+                    }
+                }, function (result) {
+                    if (!result) return;
+                    var username = result.value.trim();
+                    var password = result.secondValue;
+                    if (!username || !password) return;
+                    var evId = 'add-user-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
+                    // showToast('正在添加用户...', 'loading', { id: evId });
+                    fetch('/register', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: JSON.stringify({
+                            username: username,
+                            password: password
+                        })
+                    })
+                        .then(function (r) { return r.json(); })
+                        .then(function (result) {
+                            if (result.success) {
+                                showToast('用户已添加', 'success', { id: evId, replace: true });
+                                addUserToList(result.user);
+                            } else {
+                                showToast(result.message, 'error', { id: evId, replace: true });
+                            }
+                        })
+                        .catch(function () {
+                            showToast('添加用户发生错误，请稍后再试。', 'error', { id: evId, replace: true });
+                        });
+                });
+            };
+
+            // 动态添加用户到用户列表
+            function addUserToList(user) {
+                const li = document.createElement('li');
+                li.className = "flex p-3 rounded-lg items-center justify-between bg-white dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 smooth--trans";
+                li.innerHTML = '<span class="text-gray-800 dark:text-gray-200 text-xl cursor-default">' + user.username + '</span>' +
+                    '<div class="space-x-2">' +
+                        '<button onclick="deleteUser(\'' + user.id + '\')" class="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg">删除用户</button>' +
+                    '</div>';
+                userList.insertBefore(li, userList.lastElementChild);
+            }
+
+            // 处理删除用户
+            window.deleteUser = function (userId) {
+                showConfirm('确定要删除该用户吗？', function (ok) {
+                    if (!ok) return;
+                    var evId = 'del-user-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
+                    // showToast('正在删除用户...', 'loading', { id: evId });
+                    fetch('/delete_user', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: JSON.stringify({ user_id: userId })
+                    })
+                        .then(function (r) { return r.json(); })
+                        .then(function (result) {
+                            if (result.success) {
+                                showToast('用户已删除', 'success', { id: evId, replace: true });
+                                var userItem = document.querySelector('button[onclick="deleteUser(\'' + userId + '\')"]').closest('li');
+                                if (userItem) {
+                                    userList.removeChild(userItem);
+                                }
+                            } else {
+                                showToast(result.message, 'error', { id: evId, replace: true });
+                            }
+                        })
+                        .catch(function () {
+                            showToast('删除用户发生错误，请稍后再试。', 'error', { id: evId, replace: true });
+                        });
+                });
+            };
+        });
+        let scale = 1; // 初始化缩放比例
+        const modalImage = document.getElementById("modalImage");
+
+        // 打开模态框，加载原图
+        function openModal(imageSrc, imageHash) {
+            if (typeof MultiSelect !== 'undefined' && MultiSelect.isActive()) return;
+            var modal = document.getElementById("myModal");
+            modal.style.display = "block";
+            modalImage.src = imageSrc;
+            scale = 1; // 每次打开时重置缩放比例
+            modalImage.style.transform = `scale(${scale})`;
+
+            // 获取并显示图片标签
+            fetch(`/get_image_tags/${imageHash}`)
+                .then(response => response.json())
+                .then(data => {
+                    const tagsContainer = document.getElementById("tagsContainer");
+                    tagsContainer.innerHTML = ''; // 清空之前的标签
+                    if (data.tags && data.tags.length > 0) {
+                        data.tags.forEach(tag => {
+                            let tagElement = document.createElement("span");
+                            tagElement.classList.add("tag");
+                            tagElement.innerText = tag;
+                            tagsContainer.appendChild(tagElement);
+                        });
+                    } else {
+                        tagsContainer.innerText = '无标签';
+                    }
+                })
+                .catch(error => console.error('Error fetching tags:', error));
+        }
+
+        // 关闭模态框
+        function closeModal(event) {
+            var modal = document.getElementById("myModal");
+            if (event.target === modal || event.target.classList.contains('close')) {
+                modal.style.display = "none";
+            }
+        }
+        var modal2 = document.getElementById("myModal");
+        modal2.addEventListener('wheel', function (event) {
+            event.preventDefault(); // 防止页面滚动
+            if (event.deltaY < 0) {
+                // 滚轮向上滚动，放大图片
+                scale += 0.1;
+            } else {
+                // 滚轮向下滚动，缩小图片
+                scale = Math.max(0.1, scale - 0.1); // 防止缩小到0以下
+            }
+            modalImage.style.transform = `scale(${scale})`;
+        });
+
+        // 图片缩放功能 (监听滚轮事件)
+        modalImage.addEventListener('wheel', function (event) {
+            event.preventDefault(); // 防止页面滚动
+            if (event.deltaY < 0) {
+                // 滚轮向上滚动，放大图片
+                scale += 0.1;
+            } else {
+                // 滚轮向下滚动，缩小图片
+                scale = Math.max(0.1, scale - 0.1); // 防止缩小到0以下
+            }
+            modalImage.style.transform = `scale(${scale})`;
+        });
+        let x = 0;
+        let y = 0;
+        let isPointerdown = false;
+        let lastPointermove = { x: 0, y: 0 };
+        modalImage.addEventListener('pointerdown', function (event) {
+            event.preventDefault();
+            isPointerdown = true;
+            lastPointermove = { x: event.clientX, y: event.clientY };
+
+        });
+
+        modalImage.addEventListener('pointermove', function (event) {
+            if (isPointerdown) {
+                const current = { x: event.clientX, y: event.clientY };
+                x += current.x - lastPointermove.x;
+                y += current.y - lastPointermove.y;
+                lastPointermove = current;
+                modalImage.style.transform = "translate3d(" + x + "px, " + y + "px, 0) scale(" + scale + ")";
+            }
+            event.preventDefault();
+        });
+
+        modalImage.addEventListener('pointerup', function (event) {
+            event.preventDefault();
+            isPointerdown = false;
+        });
+    </script>
+</body>
+
+</html>

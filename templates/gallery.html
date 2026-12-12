@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-CN" {% if darkmode %}class="dark"{% endif %}>
+    <head>
+        {% if not ingallery %}
+            <title>相册</title>
+        {% else %}
+            <title>{{ gallery_name }}</title>
+        {% endif %}
+        <link href="../static/css/main.css" rel="stylesheet">
+        <link href="../static/css/image-grid.css?v=2" rel="stylesheet">
+        <!-- <link href="{{url_for('static',filename='css/main.css')}}" rel="stylesheet"> -->
+        <link rel="shortcut icon"
+              href="../static/imgs/gallery.svg"
+              type="image/x-icon">
+        <style>
+        @keyframes zoom {
+            from {
+                transform: scale(0)
+            }
+
+            to {
+                transform: scale(1)
+            }
+        }
+
+        /* 关闭按钮样式 */
+
+        .close {
+            position: absolute;
+            top: 15px;
+            right: 35px;
+            color: #fff;
+            font-size: 40px;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+
+        .close:hover,
+        .close:focus {
+            color: #bbb;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        /* 响应式调整 */
+
+        @media only screen and (max-width: 700px) {
+            .modal-content {
+                width: 100%;
+            }
+        }
+
+        .tags {
+            margin-top: 10px;
+            text-align: center;
+        }
+
+        .tag {
+            display: inline-block;
+            background-color: #f1f1f1;
+            border-radius: 5px;
+            padding: 5px 10px;
+            margin: 5px;
+            font-size: 14px;
+        }
+
+        html,
+        body {
+            height: 100%;
+            /* 设置高度为100% */
+        }
+
+        /* Hide scrollbar arrows */
+
+        /* Scrollbar track */
+
+        ::-webkit-scrollbar-track {
+            background-color: transparent;
+            /* Transparent track background */
+        }
+
+        /* Scrollbar thumb (the draggable part) */
+
+        ::-webkit-scrollbar-thumb {
+            background-color: rgba(103, 103, 103, 0.721);
+            /* Semi-transparent thumb */
+            border-radius: 10px;
+            /* Rounded corners */
+        }
+
+        ::-webkit-scrollbar {
+            width: 6px;
+            /* Set scrollbar width */
+            background-color: transparent;
+            /* Transparent background for scrollbar */
+        }
+
+        /* Hide scrollbar arrows */
+
+        ::-webkit-scrollbar-button {
+            display: none;
+            /* Hide the up and down arrows */
+        }
+
+        /* 隐藏滚动条但保留占位 */
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+            /* 隐藏滚动条 */
+        }
+
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            /* IE和Edge */
+            scrollbar-width: none;
+            /* Firefox */
+        }
+        </style>
+    </head>
+    <body class="bg-white dark:bg-indigo-800 font-sans_light dark:font-sans_light smooth--trans flex flex-col min-h-screen">
+        <script>
+        function toggleDarkMode() {
+            document.documentElement.classList.toggle('dark');
+            fetch('/toggle_darkmode', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                }
+            })
+                .then(response => response.json())
+                .then(data => {
+                    console.log('Dark mode is now:', data.darkmode);
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                });
+        }
+        </script>
+        <!--nav bar-->
+        {% include './modules/navBar.html' %}
+        {% if not ingallery %}
+            <!--show galleries-->
+            <div class="flex-grow px-5 smooth--trans">
+                <div class="flex-grow smooth--trans px-8 pt-8 pb-5 mt-16 max-w-none">
+                    <!-- 特殊相册快捷入口 -->
+                    <div class="flex flex-wrap justify-center gap-4 mb-10">
+                        <a href="{{ url_for('into_gallery', gallery_name='所有图片') }}" class="flex items-center gap-3 px-6 py-3 rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-600 hover:to-indigo-600 shadow-lg dark:shadow-md dark:shadow-zinc-500 smooth--trans text-white font-semibold text-lg">
+                            <svg class="w-6 h-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0 0 22.5 18.75V5.25A2.25 2.25 0 0 0 20.25 3H3.75A2.25 2.25 0 0 0 1.5 5.25v13.5A2.25 2.25 0 0 0 3.75 21Z" />
+                            </svg>
+                            所有图片
+                        </a>
+                        <a href="{{ url_for('into_gallery', gallery_name='未归类') }}" class="flex items-center gap-3 px-6 py-3 rounded-full bg-gradient-to-r from-gray-400 to-gray-600 hover:from-gray-500 hover:to-gray-700 shadow-lg dark:shadow-md dark:shadow-zinc-500 smooth--trans text-white font-semibold text-lg">
+                            <svg class="w-6 h-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5m6 4.125 2.25 2.25m0 0 2.25 2.25M12 13.875l2.25-2.25M12 13.875l-2.25 2.25M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z" />
+                            </svg>
+                            未归类
+                        </a>
+                        <a href="{{ url_for('into_gallery', gallery_name='上传图片') }}" class="flex items-center gap-3 px-6 py-3 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 shadow-lg dark:shadow-md dark:shadow-zinc-500 smooth--trans text-white font-semibold text-lg">
+                            <svg class="w-6 h-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+                            </svg>
+                            上传的图片
+                        </a>
+                    </div>
+                    <!-- 排序切换 -->
+                    <div class="flex justify-center gap-3 mb-8">
+                        <a href="{{ url_for('gallery', page=1, sort='name') }}"
+                           class="px-5 py-2 rounded-full text-sm font-semibold smooth--trans {% if sort_by == 'name' %}bg-blue-500 text-white shadow-md{% else %}bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600{% endif %}">
+                            按名称
+                        </a>
+                        <a href="{{ url_for('gallery', page=1, sort='created') }}"
+                           class="px-5 py-2 rounded-full text-sm font-semibold smooth--trans {% if sort_by == 'created' %}bg-blue-500 text-white shadow-md{% else %}bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600{% endif %}">
+                            按创建时间
+                        </a>
+                        <a href="{{ url_for('gallery', page=1, sort=sort_by, order='desc' if order == 'asc' else 'asc') }}"
+                           class="px-4 py-2 rounded-full text-sm font-semibold smooth--trans bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 border border-gray-200 dark:border-gray-600">
+                            {% if order == 'asc' %}&uarr; 升序{% else %}&darr; 降序{% endif %}
+                        </a>
+                    </div>
+                    <!-- 普通相册网格 -->
+                    <div class="flex flex-wrap -mx-4">
+                        {% if galleries %}
+                            {% for gallery in galleries %}
+                                <div data-gallery-name="{{ gallery.name }}" class="w-1/2 md:w-1/4 xl:w-1/6 px-4 mb-8 relative group smooth--trans">
+                                    <div class="aspect-square rounded-lg overflow-hidden shadow-lg dark:shadow-md dark:shadow-zinc-500 smooth--trans cursor-pointer relative group/cover">
+                                        <a href="{{ url_for('into_gallery', gallery_name=gallery.name) }}" class="block w-full h-full group-hover/cover:opacity-75 smooth--trans">
+                                            {% if gallery.image_count == 0 %}
+                                                <div class="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-700">
+                                                    <span class="text-lg font-semibold text-gray-400 dark:text-gray-500">空相册</span>
+                                                </div>
+                                            {% else %}
+                                                <img src="{{ url_for('get_gallery_cover', gallery_name=gallery.name) }}"
+                                                     class="object-cover w-full h-full">
+                                            {% endif %}
+                                        </a>
+                                    <!-- More button overlay -->
+                                    <div class="absolute bottom-3 right-3 z-10">
+                                        <button onclick="toggleGalleryMenu('{{ gallery.name }}', event)"
+                                                class="group/more w-8 h-8 hover:w-[80px] rounded-full bg-black/40 hover:bg-black/60 opacity-0 group-hover/cover:opacity-100 flex items-center overflow-hidden transition-all duration-300 ease-in-out pl-6">
+                                            <span class="whitespace-nowrap text-white text-sm opacity-0 group-hover/more:opacity-100 transition-opacity duration-150">更多</span>
+                                            <img src="../static/imgs/more_vert.svg" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex-shrink-0" />
+                                        </button>
+                                        {% with gallery_name=gallery.name, is_special=False %}
+                                            {% include './modules/galleryMoreMenu.html' %}
+                                        {% endwith %}
+                                    </div>
+                                    </div>
+                                    <div class="mt-2 text-lg font-bold text-center w-auto">
+                                        <a href="{{ url_for('into_gallery', gallery_name=gallery.name) }}">
+                                            <span class="cursor-pointer smooth--trans text-gray-600 dark:text-gray-400 hover:underline hover:text-gray-500 dark:hover:text-gray-300">{{ gallery.name }}</span>
+                                        </a>
+                                    </div>
+                                </div>
+                            {% endfor %}
+                        {% endif %}
+                    </div>
+                    <!-- 添加相册按钮 -->
+                    <div class="flex justify-center mt-4">
+                        <button onclick="createGallery()" class="flex items-center gap-2 px-6 py-3 rounded-full bg-white dark:bg-gray-700 border-2 border-dashed border-gray-300 dark:border-gray-500 hover:border-blue-400 dark:hover:border-blue-400 hover:text-blue-500 dark:hover:text-blue-400 smooth--trans text-gray-500 dark:text-gray-400 font-semibold text-lg">
+                            <svg class="w-6 h-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                            </svg>
+                            添加相册
+                        </button>
+                    </div>
+                </div>
+            </div>
+        {% else %}
+            <!--show images in gallery-->
+            <div class="relative items-center top-20 mt-4">
+                <div class="flex flex-col items-center justify-center cursor-default">
+                    <p class="text-4xl font-light font-sans_light text-gray-800 dark:text-blue-300 hover:text-gray-700 dark:hover:text-gray-200 smooth--trans">
+                        {{ gallery_name }}
+                    </p>
+                    <div class="flex items-center gap-4">
+                        <p class="text-4xl font-bold text-gray-800 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 smooth--trans">
+                            共<span id="total-count">{{ total_count }}</span>张
+                        </p>
+                        {% if images %}
+                        <button id="multiselect-toggle-btn" onclick="toggleMultiSelectMode()"
+                                class="px-5 py-2 rounded-full bg-white/80 dark:bg-gray-700/80 backdrop-blur-sm border border-gray-300 dark:border-gray-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-gray-700 dark:text-gray-300 font-semibold text-sm smooth--trans flex items-center gap-2">
+                            <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            多选
+                        </button>
+                        {% endif %}
+                    </div>
+                <div id="selection-toolbar" class="sticky top-[4.5rem] z-20 flex items-center justify-center gap-2 mt-3 h-10"></div>
+            </div>
+        </div>
+        {% if not phoneua %}
+                <div class="flex-grow px-5 smooth--trans">
+                    <div class="container px-8 py-8 mb-10 mt-16 max-w-none">
+                        {% if images %}
+                            <div id="image_grid"
+                                 data-gallery-name="{{ gallery_name }}"
+                                 class="image-grid">
+                                {% for image in images %}
+                                    <!-- reuse the template -->
+                                    {% include './modules/imageCard.html' %}
+                                {% endfor %}
+                            </div>
+                        {% else %}
+                            <!-- Display "No images" when gallery is empty -->
+                            <div class="flex flex-col items-center justify-center text-center">
+                                <p class="text-2xl font-semibold text-gray-600 dark:text-gray-300">这个相册里没有图片</p>
+                                <a href="{{ url_for("gallery") }}"
+                                   class="mt-4 px-6 py-2 text-blue-600 bg-white hover:bg-gray-100 dark:bg-blue-500 dark:hover:bg-blue-600 dark:text-white rounded-full smooth--trans">
+                                    去添加一些吧
+                                </a>
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            {% else %}
+                <!-- phone ui -->
+                <div class="flex-grow px-5 py-32">
+                    <div class="grid-container">
+                        {% if images %}
+                            {% for image in images %}
+                                <div class="grid-item">
+                                    <a href="{{ url_for('get_original_image', image_hash=image.filehash) }}">
+                                        <img src="{{ url_for('get_image', image_hash=image.filehash) }}"
+                                             alt="Image"
+                                             class="rounded-3xl h-auto w-full "
+                                             loading="lazy" />
+                                    </a>
+                                </div>
+                            {% endfor %}
+                        {% endif %}
+                    </div>
+                </div>
+            {% endif %}
+        {% endif %}
+        <footer class="flex flex-col items-center p-4 backdrop-blur-sm">
+            <!-- Pagination -->
+            {% if not ingallery %}
+                <div class="ml-4 flex font-semibold">
+                    {% if current_page > 1 %}
+                        <a href="{{ url_for('gallery', order=order, page=current_page-1, sort=sort_by) }}"
+                           class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">上一页</a>
+                    {% endif %}
+                    {% if total_pages > 5 %}
+                        {% if current_page > 3 %}
+                            <a href="{{ url_for('gallery', order=order, page=1, sort=sort_by) }}"
+                               class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">1</a>
+                            {% if current_page > 4 %}<span class="px-3 py-1 mx-1 bg-gray-200 rounded">...</span>{% endif %}
+                        {% endif %}
+                        {% for page_num in range(start_page, end_page + 1) %}
+                            {% if page_num == current_page %}
+                                <div class="px-3 py-1 mx-1 bg-blue-400 text-white rounded cursor-default">{{ page_num }}</div>
+                            {% else %}
+                                <a href="{{ url_for('gallery', order=order, page=page_num, sort=sort_by) }}"
+                                   class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">{{ page_num }}</a>
+                            {% endif %}
+                        {% endfor %}
+                        {% if current_page < total_pages - 2 %}
+                            {% if current_page < total_pages - 3 %}<span class="px-3 py-1 mx-1 bg-gray-200 rounded">...</span>{% endif %}
+                            <a href="{{ url_for('gallery', order=order, page=total_pages, sort=sort_by) }}"
+                               class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">{{ total_pages }}</a>
+                        {% endif %}
+                    {% else %}
+                        {% for page_num in range(1, total_pages + 1) %}
+                            {% if page_num == current_page %}
+                                <div class="px-3 py-1 mx-1 bg-blue-400 text-white rounded cursor-default">{{ page_num }}</div>
+                            {% else %}
+                                <a href="{{ url_for('gallery', order=order, page=page_num, sort=sort_by) }}"
+                                   class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">{{ page_num }}</a>
+                            {% endif %}
+                        {% endfor %}
+                    {% endif %}
+                    {% if current_page < total_pages %}
+                        <a href="{{ url_for('gallery', order=order, page=current_page+1, sort=sort_by) }}"
+                           class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">下一页</a>
+                    {% endif %}
+                </div>
+                <!-- Jump to page input -->
+                {% if total_pages > 1 %}
+                    <form action="{{ url_for("gallery") }}" method="get" class="ml-4 mt-2">
+                        <input type="hidden" name="sort" value="{{ sort_by }}">
+                        <input type="hidden" name="order" value="{{ order }}">
+                        <input type="number"
+                               name="page"
+                               min="1"
+                               max="{{ total_pages }}"
+                               value="{{ current_page }}"
+                               class="px-3 py-1 mx-1 bg-gray-200 rounded"
+                               style="width: 60px">
+                        <button type="submit" class="px-3 py-1 bg-gray-200 rounded hover:bg-blue-300">Go</button>
+                    </form>
+                {% endif %}
+            {% else %}
+                <div class="ml-4 flex font-semibold">
+                    {% if current_page > 1 %}
+                        <a href="{{ url_for('into_gallery',gallery_name=gallery_name, page=current_page-1) }}"
+                           class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">上一页</a>
+                    {% endif %}
+                    {% if total_pages > 5 %}
+                        <!--if1-->
+                        {% if current_page > 2 %}
+                            <!--if2-->
+                            <a href="{{ url_for('into_gallery',gallery_name=gallery_name, page=1) }}"
+                               class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">1</a>
+                            {% if current_page > 3 %}
+                                <!--if3-->
+                                <span class="px-3 py-1 mx-1 bg-gray-200 rounded">...</span>
+                            {% endif %}
+                            <!--if3-->
+                        {% endif %}
+                        <!--if2-->
+                        {% for page_num in range(start_page, end_page + 1) %}
+                            {% if page_num == current_page %}
+                                <div class="px-3 py-1 mx-1 bg-blue-400 text-white rounded">{{ page_num }}</div>
+                            {% else %}
+                                <a href="{{ url_for('into_gallery',gallery_name=gallery_name, page=page_num) }}"
+                                   class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">{{
+                                page_num }}</a>
+                            {% endif %}
+                        {% endfor %}
+                        <!--if4-->
+                        {% if current_page < total_pages - 2 %}
+                            <!--if5-->
+                            {% if current_page < total_pages - 3 %}
+                                <span class="px-3 py-1 mx-1 bg-gray-200 rounded">...</span>{%
+                                endif %}
+                                <!--if5-->
+                                <a href="{{ url_for('into_gallery',gallery_name=gallery_name, page=total_pages) }}"
+                                   class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">{{ total_pages }}</a>
+                            {% endif %}
+                            <!--if4-->
+                        {% else %}
+                            <!--if1-->
+                            {% for page_num in range(1, total_pages + 1) %}
+                                {% if page_num == current_page %}
+                                    <div class="px-3 py-1 mx-1 bg-blue-400 text-white rounded">{{ page_num }}</div>
+                                {% else %}
+                                    <a href="{{ url_for('into_gallery',gallery_name=gallery_name, page=page_num) }}"
+                                       class="px-3 py-1 mx-1 bg-gray-200 rounded hover:bg-blue-300">{{ page_num }}</a>
+                                {% endif %}
+                            {% endfor %}
+                        {% endif %}
+                        <!--if1-->
+                        {% if current_page < total_pages %}
+                            <a href="{{ url_for('into_gallery',gallery_name=gallery_name, page=current_page+1) }}"
+                               class="px-3 py-1 mx-1 rounded bg-gray-200  hover:bg-blue-300">下一页</a>
+                        {% endif %}
+                    </div>
+                    <!-- Jump to page input -->
+                    {% if total_pages > 1 %}
+                        <form action="{{ url_for('into_gallery' ,gallery_name=gallery_name) }}"
+                              method="get"
+                              class="ml-4 mt-2">
+                            <input type="number"
+                                   name="page"
+                                   min="1"
+                                   max="{{ total_pages }}"
+                                   value="{{ current_page }}"
+                                   class="px-3 py-1 mx-1 bg-gray-200 rounded"
+                                   style="width: 60px">
+                            <button type="submit" class="px-3 py-1 bg-gray-200 rounded hover:bg-blue-300">Go</button>
+                        </form>
+                    {% endif %}
+                {% endif %}
+                <!-- Copyright -->
+                <div class="mt-2">
+                    <a href="https://github.com/a-M1NG/PicSearcher"
+                       class="text-gray-400 font-semibold hover:underline hover:text-blue-400"
+                       title="前往GitHub">© M1NG</a>
+                </div>
+            </footer>
+            <div id="myModal" class="modal" onclick="closeModal(event)">
+                <span class="close" onclick="closeModal()">&times;</span>
+                <img class="modal-content" id="modalImage">
+                <div id="tagsContainer" class="tags"></div>
+            </div>
+            <script>
+                var PAGE_STATE = {
+                    currentPage: {{ current_page }},
+                    totalPages: {{ total_pages }},
+                    sortBy: '{{ sort_by }}',
+                    order: '{{ order }}'
+                };
+            </script>
+            <script src="../static/js/global.js"></script>
+            <script>
+        let scale = 1; // 初始化缩放比例
+        const modalImage = document.getElementById("modalImage");
+
+        // 打开模态框，加载原图
+        function openModal(imageSrc, imageHash) {
+            if (typeof MultiSelect !== 'undefined' && MultiSelect.isActive()) return;
+            var modal = document.getElementById("myModal");
+            modal.style.display = "block";
+            modalImage.src = imageSrc;
+            scale = 1; // 每次打开时重置缩放比例
+            modalImage.style.transform = `scale(${scale})`;
+
+            // 获取并显示图片标签
+            fetch(`/get_image_tags/${imageHash}`)
+                .then(response => response.json())
+                .then(data => {
+                    const tagsContainer = document.getElementById("tagsContainer");
+                    tagsContainer.innerHTML = ''; // 清空之前的标签
+                    if (data.tags && data.tags.length > 0) {
+                        data.tags.forEach(tag => {
+                            let tagElement = document.createElement("span");
+                            tagElement.classList.add("tag");
+                            tagElement.innerText = tag;
+                            tagsContainer.appendChild(tagElement);
+                        });
+                    } else {
+                        tagsContainer.innerText = '无标签';
+                    }
+                })
+                .catch(error => console.error('Error fetching tags:', error));
+        }
+
+        // 关闭模态框
+        function closeModal(event) {
+            var modal = document.getElementById("myModal");
+            if (event.target === modal || event.target.classList.contains('close')) {
+                modal.style.display = "none";
+            }
+        }
+
+        // 图片缩放功能 (监听滚轮事件)
+        modalImage.addEventListener('wheel', function (event) {
+            event.preventDefault(); // 防止页面滚动
+            if (event.deltaY < 0) {
+                // 滚轮向上滚动，放大图片
+                scale += 0.1;
+            } else {
+                // 滚轮向下滚动，缩小图片
+                scale = Math.max(0.1, scale - 0.1); // 防止缩小到0以下
+            }
+            modalImage.style.transform = `scale(${scale})`;
+        });
+            </script>
+        </body>
+    </html>
