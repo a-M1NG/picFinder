@@ -85,6 +85,116 @@ def search_by_text(text, top_k=20, top_p=0.18):
     return filtered_I, filtered_D
 
 
+def search_image_by_image(img: Image):
+    """
+    根据输入的图片，使用 OpenCLIP 模型提取嵌入，并在 pgvector 中搜索最相似的图片。
+    :param img: 输入的 PIL Image 对象
+    :return: 返回最相似图片的索引和分数
+    """
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    global image_model, preprocess
+    image_model.to(device)
+
+    # 处理调色板图片的透明度
+    if img.mode == "P" and "transparency" in img.info:
+        # 转换为RGBA并创建白色背景
+        img = img.convert("RGBA")
+        background = Image.new("RGBA", img.size, (255, 255, 255))
+        img = Image.alpha_composite(background, img).convert("RGB")
+    else:
+        # 否则直接转换为RGB
+        img = img.convert("RGB")
+
+    # 预处理图片并提取嵌入
+    inputs = preprocess(img).unsqueeze(0).to(device)
+    with torch.no_grad():
+        image_features = image_model.encode_image(inputs)
+    vector = image_features.cpu().numpy()[0]
+
+    # 在 pgvector 中搜索最相似的图片
+    ids, scores = search_similar_images(vector, 20)
+
+    return ids, scores
+
+
+# 将原来的 /search_img 路由替换为以下版本
+@app.route("/search_img", methods=["GET", "POST"])  # 1. 同时允许 GET 和 POST
+@login_required
+def search_img():
+    global latest_results, latest_search_tags
+
+    # 2. 处理初始的图片上传
+    if request.method == "POST":
+        uploaded_file = request.files.get("image")
+        if not uploaded_file or uploaded_file.filename == "":
+            return redirect(url_for("index"))
+
+        try:
+            img = Image.open(uploaded_file.stream).convert("RGB")
+            idxs, scores = search_image_by_image(img)
+            latest_results = [get_image_hash_by_id(int(i)) for i in idxs]
+            latest_results = [i for i in latest_results if i is not None]
+            latest_search_tags = "[相似图片搜索结果]"
+            session["NLP_MATCH"] = False
+            session["EXACTMATCH"] = False
+            # 3. 关键改动：重定向到GET路由，这为分页创建了一个干净的URL
+            return redirect(url_for("search_img"))
+        except Exception as e:
+            print(f"Error during image search: {e}")
+            return redirect(url_for("index"))
+
+    # 4. 处理分页请求 (GET)
+    # 这段代码现在会处理初始重定向和所有后续的分页点击
+    page = request.args.get("page", 1, type=int)
+    per_page = IMG_PER_PG
+
+    total_images = len(latest_results)
+    if total_images == 0:
+        return render_template(
+            "results.html",
+            images=None,
+            Username=current_user.username,
+            init_tags=latest_search_tags,
+            darkmode=session.get("DarkMode", True),
+            search_endpoint="search_img",  # 传递端点名称
+        )
+
+    total_pages = (total_images + per_page - 1) // per_page
+    start_idx = (page - 1) * per_page
+    end_idx = start_idx + per_page
+    images_paginated = latest_results[start_idx:end_idx]
+
+    images = [
+        MImage(
+            image_id,
+            get_image_tags(image_id),
+            get_image_id_by_hash(image_id),
+            is_user_like(get_image_id_by_hash(image_id), current_user.id),
+        )
+        for image_id in images_paginated
+    ]
+
+    start_page = max(page - 1, 1)
+    end_page = min(page + 1, total_pages)
+
+    return render_template(
+        "results.html",
+        images=images,
+        Username=current_user.username,
+        init_tags=latest_search_tags,
+        exactmatch=False,
+        nlpsearch=False,
+        phoneua=session.get("PHONEUA", False),
+        current_page=page,
+        total_pages=total_pages,
+        start_page=start_page,
+        end_page=end_page,
+        total_count=total_images,
+        darkmode=session.get("DarkMode", True),
+        search_endpoint="search_img",  # 5. 告诉模板当前是图片搜索的分页
+    )
+
+
 @app.after_request
 def add_cache_headers(response):
     if "static/" in request.path:
