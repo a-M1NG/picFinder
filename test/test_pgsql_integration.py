@@ -77,6 +77,32 @@ def login(client):
     assert response.headers["Location"].endswith("/")
 
 
+def make_jpeg():
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 64), (220, 30, 30)).save(buffer, format="JPEG")
+    buffer.seek(0)
+    return buffer
+
+
+def upload_one(client, name):
+    response = client.post(
+        "/upload_images",
+        data={"images": (make_jpeg(), f"{name}.jpg")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    data = response.get_json()
+    assert data["status"] == "success", data
+    row = fetch_one(
+        "SELECT id, hash, embedding IS NOT NULL AS has_embedding FROM image "
+        "WHERE filepath = %s",
+        (f"./upload/{name}.jpg",),
+    )
+    assert row, f"上传后数据库中没有 {name}"
+    assert row["has_embedding"], f"{name} 没有写入 embedding"
+    return row["id"], row["hash"]
+
+
 def cleanup(client=None):
     if client is not None:
         try:
@@ -228,6 +254,32 @@ def test_gallery_crud(client, first):
     print("gallery crud ok")
 
 
+def test_upload_search_delete(client):
+    image_id, image_hash = upload_one(client, UPLOAD_NAMES[0])
+    embedding = fetch_one("SELECT embedding FROM image WHERE id = %s", (image_id,))[
+        "embedding"
+    ]
+    ids, scores = modules.search_similar_images(embedding, 5)
+    assert image_id in ids, (ids, scores)
+    response = client.get(f"/gallery-上传图片/")
+    assert response.status_code == 200
+    assert image_hash in response.get_data(as_text=True)
+    response = client.post(
+        "/search_img",
+        data={"image": (make_jpeg(), "query.jpg")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert image_hash in response.get_data(as_text=True)
+    response = client.get("/search/?tags=" + urllib.parse.quote("红色方块") + "&nlp_match=on")
+    assert response.status_code == 200
+    response = client.post("/delete_image", json={"image_id": image_id})
+    assert response.get_json()["success"], response.get_json()
+    assert not fetch_one("SELECT 1 FROM image WHERE id = %s", (image_id,))
+    print("upload/search/delete ok")
+
+
 def main():
     cleanup()
     make_test_user()
@@ -241,6 +293,7 @@ def main():
         test_tag_crud(client, first)
         test_like(client, first)
         test_gallery_crud(client, first)
+        test_upload_search_delete(client)
         print("全部测试通过")
     finally:
         cleanup(client)
