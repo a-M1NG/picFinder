@@ -178,6 +178,59 @@ def insert_imgs(imgs: list, pic_names: list):
     ALL_GALLERIES = get_all_galleries()
 
 
+@app.route("/upload_images", methods=["POST"])
+@login_required
+def upload_images():
+    # 1. 从请求中获取文件列表
+    uploaded_files = request.files.getlist("images")
+
+    if not uploaded_files:
+        print(f"[操作] 用户 {current_user.username} 上传图片 - 失败: 没有选择任何文件")
+        return jsonify({"status": "error", "message": "没有选择任何文件。"}), 400
+
+    pil_images = []
+    pic_names = []
+
+    # 2. 将上传的文件转换为 PIL Image 对象和安全的文件名
+    for file in uploaded_files:
+        if file and file.filename:
+            try:
+                # 使用 Pillow 打开图片
+                img = Image.open(file.stream).convert("RGB")
+                pil_images.append(img)
+
+                # 使用 werkzeug 提供的函数来获取安全的文件名，并去除扩展名
+                # 例如: 'My Cool Picture.jpg' -> 'My_Cool_Picture'
+                base_filename = os.path.splitext(secure_filename(file.filename))[0]
+                pic_names.append(base_filename)
+
+            except Exception as e:
+                print(f"无法处理文件 {file.filename}: {e}")
+                # 如果一个文件有问题，可以跳过它或返回错误
+                continue
+
+    if not pil_images:
+        print(
+            f"[操作] 用户 {current_user.username} 上传图片 - 失败: 所有文件都无法处理"
+        )
+        return jsonify({"status": "error", "message": "所有文件都无法处理。"}), 400
+
+    try:
+        # 3. 调用您提供的核心函数
+        insert_imgs(imgs=pil_images, pic_names=pic_names)
+
+        message = f"成功处理并上传了 {len(pil_images)} 张图片。"
+        print(
+            f"[操作] 用户 {current_user.username} 上传了 {len(pil_images)} 张图片 - 成功"
+        )
+        return jsonify({"status": "success", "message": message}), 200
+
+    except Exception as e:
+        # insert_imgs 内部有自己的异常处理和回滚逻辑，但我们在这里捕获以防万一
+        print(f"调用 insert_imgs 时发生未知错误: {e}")
+        return jsonify({"status": "error", "message": f"服务器内部错误: {e}"}), 500
+
+
 def search_image_by_image(img: Image):
     """
     根据输入的图片，使用 OpenCLIP 模型提取嵌入，并在 pgvector 中搜索最相似的图片。
