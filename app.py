@@ -85,6 +85,152 @@ def search_by_text(text, top_k=20, top_p=0.18):
     return filtered_I, filtered_D
 
 
+def deal_transparent(image):
+    if image.mode == "P" and "transparency" in image.info:
+        # 转换为RGBA并创建白色背景
+        image = image.convert("RGBA")
+        background = Image.new("RGBA", image.size, (255, 255, 255))
+        image = Image.alpha_composite(background, image).convert("RGB")
+    return image
+
+
+def insert_imgs(imgs: list, pic_names: list):
+    """
+    插入图片到 PostgreSQL，图片文件保存到 upload 目录，嵌入写入 image.embedding。
+
+    1.imgs 是 PIL Image 对象列表，
+    2.pic_names 是图片名称列表。
+    """
+    # 1. 准备 CLIP 模型和预处理
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    global image_model, preprocess
+    image_model = image_model.to(device)
+
+    # 校验入参
+    if len(imgs) != len(pic_names):
+        raise ValueError("Length of imgs and pic_names must be the same.")
+    if not imgs:
+        print("No images to insert.")
+        return
+
+    # 2. 保存文件并跳过数据库中已存在的路径
+    img_waiting = []
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            for img, name in zip(imgs, pic_names):
+                pic = name.strip()
+                path = os.path.join("./upload", f"{pic}.jpg")
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                img.save(path, format="JPEG")
+
+                cursor.execute("SELECT 1 FROM image WHERE filepath=%s", (path,))
+                if cursor.fetchone():
+                    continue
+                img_waiting.append((path, calculate_image_hash(path), deal_transparent(img)))
+
+    if not img_waiting:
+        print("No new images to insert.")
+        return
+
+    # 3. 批量提取图片嵌入并归一化
+    tensors = [preprocess(im).unsqueeze(0).to(device) for _, _, im in img_waiting]
+    with torch.no_grad():
+        embs = [image_model.encode_image(t).cpu().numpy()[0] for t in tensors]
+    embs = normalize_embeddings(np.stack(embs))
+
+    # 4. 图片记录、相册关系和嵌入在同一个事务中写入
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            # 确保"上传图片"相册存在（兼容旧名称"upload"）
+            cursor.execute("SELECT id FROM gallery WHERE name=%s", ("上传图片",))
+            row = cursor.fetchone()
+            if row is None:
+                cursor.execute("SELECT id FROM gallery WHERE name=%s", ("upload",))
+                row = cursor.fetchone()
+                if row:
+                    cursor.execute(
+                        "UPDATE gallery SET name=%s WHERE id=%s",
+                        ("上传图片", row[0]),
+                    )
+            if row is None:
+                cursor.execute(
+                    "INSERT INTO gallery(name) VALUES(%s) RETURNING id",
+                    ("上传图片",),
+                )
+                gallery_id = cursor.fetchone()[0]
+            else:
+                gallery_id = row[0]
+
+            for (path, filehash, _), emb in zip(img_waiting, embs):
+                cursor.execute(
+                    "INSERT INTO image(filepath, hash, embedding) "
+                    "VALUES(%s,%s,%s) RETURNING id",
+                    (path, filehash, emb),
+                )
+                image_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO gallery_image(image_id,gallery_id) VALUES(%s,%s)",
+                    (image_id, gallery_id),
+                )
+
+    print(f"Inserted {len(img_waiting)} images into PostgreSQL.")
+    global ALL_GALLERIES
+    ALL_GALLERIES = get_all_galleries()
+
+
+@app.route("/upload_images", methods=["POST"])
+@login_required
+def upload_images():
+    # 1. 从请求中获取文件列表
+    uploaded_files = request.files.getlist("images")
+
+    if not uploaded_files:
+        print(f"[操作] 用户 {current_user.username} 上传图片 - 失败: 没有选择任何文件")
+        return jsonify({"status": "error", "message": "没有选择任何文件。"}), 400
+
+    pil_images = []
+    pic_names = []
+
+    # 2. 将上传的文件转换为 PIL Image 对象和安全的文件名
+    for file in uploaded_files:
+        if file and file.filename:
+            try:
+                # 使用 Pillow 打开图片
+                img = Image.open(file.stream).convert("RGB")
+                pil_images.append(img)
+
+                # 使用 werkzeug 提供的函数来获取安全的文件名，并去除扩展名
+                # 例如: 'My Cool Picture.jpg' -> 'My_Cool_Picture'
+                base_filename = os.path.splitext(secure_filename(file.filename))[0]
+                pic_names.append(base_filename)
+
+            except Exception as e:
+                print(f"无法处理文件 {file.filename}: {e}")
+                # 如果一个文件有问题，可以跳过它或返回错误
+                continue
+
+    if not pil_images:
+        print(
+            f"[操作] 用户 {current_user.username} 上传图片 - 失败: 所有文件都无法处理"
+        )
+        return jsonify({"status": "error", "message": "所有文件都无法处理。"}), 400
+
+    try:
+        # 3. 调用您提供的核心函数
+        insert_imgs(imgs=pil_images, pic_names=pic_names)
+
+        message = f"成功处理并上传了 {len(pil_images)} 张图片。"
+        print(
+            f"[操作] 用户 {current_user.username} 上传了 {len(pil_images)} 张图片 - 成功"
+        )
+        return jsonify({"status": "success", "message": message}), 200
+
+    except Exception as e:
+        # insert_imgs 内部有自己的异常处理和回滚逻辑，但我们在这里捕获以防万一
+        print(f"调用 insert_imgs 时发生未知错误: {e}")
+        return jsonify({"status": "error", "message": f"服务器内部错误: {e}"}), 500
+
+
 def search_image_by_image(img: Image):
     """
     根据输入的图片，使用 OpenCLIP 模型提取嵌入，并在 pgvector 中搜索最相似的图片。
