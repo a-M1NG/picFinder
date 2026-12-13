@@ -331,7 +331,7 @@ def isGalleyExist(gallery_name):
             )
             row = cursor.fetchone()
     if not row:
-        return False
+        return True  # Empty gallery — still valid
     return os.path.exists(get_image_path_by_hash(row[0]))
 
 
