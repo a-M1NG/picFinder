@@ -26,10 +26,31 @@ from tqdm import trange
 from modules import *
 from werkzeug.serving import WSGIRequestHandler
 from werkzeug.utils import secure_filename
+import torch
+import open_clip
+import numpy as np
 from PIL import Image
 
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 app = Flask(__name__)
+from multilingual_clip import pt_multilingual_clip
+import transformers
+import traceback
+
+text_model = pt_multilingual_clip.MultilingualCLIP.from_pretrained(
+    "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+)
+tokenizer = transformers.AutoTokenizer.from_pretrained(
+    "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+)
+image_model, _, preprocess = open_clip.create_model_and_transforms(
+    "ViT-B-16-plus-240", pretrained=OPENCLIP_WEIGHTS
+)
+print(text_model is None)
+print("PostgreSQL 向量检索已就绪")
+print("ready to perform nlp search")
+
+
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
 app.secret_key = "supersecret"
 bcrypt = Bcrypt(app)  # 用于加密密码
@@ -37,6 +58,287 @@ login_manager = LoginManager(app)
 login_manager.login_view = "login"
 HOSTS = ["192.168.137.1", "127.0.0.1", "118.202.40.143"]
 ALL_GALLERIES = get_all_galleries()
+
+
+def search_by_text(text, top_k=20, top_p=0.18):
+    # 使用 tokenizer 生成 tokenized 输入，并转移到相同的设备
+    global text_model, tokenizer
+    if text_model is None or tokenizer is None:
+        print("重新加载 M-CLIP 模型和 tokenizer")
+        text_model = pt_multilingual_clip.MultilingualCLIP.from_pretrained(
+            "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+        )
+        tokenizer = transformers.AutoTokenizer.from_pretrained(
+            "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
+        )
+    with torch.no_grad():
+        res = text_model.forward(text, tokenizer)
+    # 将向量转换为 numpy 数组，并提取第一维的向量
+    vector = res.cpu().numpy()[0]
+
+    # 在 pgvector 中按余弦相似度搜索最相似的图片
+    ids, scores = search_similar_images(vector, top_k)
+    filtered = [(image_id, score) for image_id, score in zip(ids, scores) if score >= top_p]
+    filtered_I = [image_id for image_id, _ in filtered]
+    filtered_D = [score for _, score in filtered]
+
+    return filtered_I, filtered_D
+
+
+def deal_transparent(image):
+    if image.mode == "P" and "transparency" in image.info:
+        # 转换为RGBA并创建白色背景
+        image = image.convert("RGBA")
+        background = Image.new("RGBA", image.size, (255, 255, 255))
+        image = Image.alpha_composite(background, image).convert("RGB")
+    return image
+
+
+def insert_imgs(imgs: list, pic_names: list):
+    """
+    插入图片到 PostgreSQL，图片文件保存到 upload 目录，嵌入写入 image.embedding。
+
+    1.imgs 是 PIL Image 对象列表，
+    2.pic_names 是图片名称列表。
+    """
+    # 1. 准备 CLIP 模型和预处理
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    global image_model, preprocess
+    image_model = image_model.to(device)
+
+    # 校验入参
+    if len(imgs) != len(pic_names):
+        raise ValueError("Length of imgs and pic_names must be the same.")
+    if not imgs:
+        print("No images to insert.")
+        return
+
+    # 2. 保存文件并跳过数据库中已存在的路径
+    img_waiting = []
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            for img, name in zip(imgs, pic_names):
+                pic = name.strip()
+                path = os.path.join("./upload", f"{pic}.jpg")
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                img.save(path, format="JPEG")
+
+                cursor.execute("SELECT 1 FROM image WHERE filepath=%s", (path,))
+                if cursor.fetchone():
+                    continue
+                img_waiting.append((path, calculate_image_hash(path), deal_transparent(img)))
+
+    if not img_waiting:
+        print("No new images to insert.")
+        return
+
+    # 3. 批量提取图片嵌入并归一化
+    tensors = [preprocess(im).unsqueeze(0).to(device) for _, _, im in img_waiting]
+    with torch.no_grad():
+        embs = [image_model.encode_image(t).cpu().numpy()[0] for t in tensors]
+    embs = normalize_embeddings(np.stack(embs))
+
+    # 4. 图片记录、相册关系和嵌入在同一个事务中写入
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            # 确保"上传图片"相册存在（兼容旧名称"upload"）
+            cursor.execute("SELECT id FROM gallery WHERE name=%s", ("上传图片",))
+            row = cursor.fetchone()
+            if row is None:
+                cursor.execute("SELECT id FROM gallery WHERE name=%s", ("upload",))
+                row = cursor.fetchone()
+                if row:
+                    cursor.execute(
+                        "UPDATE gallery SET name=%s WHERE id=%s",
+                        ("上传图片", row[0]),
+                    )
+            if row is None:
+                cursor.execute(
+                    "INSERT INTO gallery(name) VALUES(%s) RETURNING id",
+                    ("上传图片",),
+                )
+                gallery_id = cursor.fetchone()[0]
+            else:
+                gallery_id = row[0]
+
+            for (path, filehash, _), emb in zip(img_waiting, embs):
+                cursor.execute(
+                    "INSERT INTO image(filepath, hash, embedding) "
+                    "VALUES(%s,%s,%s) RETURNING id",
+                    (path, filehash, emb),
+                )
+                image_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO gallery_image(image_id,gallery_id) VALUES(%s,%s)",
+                    (image_id, gallery_id),
+                )
+
+    print(f"Inserted {len(img_waiting)} images into PostgreSQL.")
+    global ALL_GALLERIES
+    ALL_GALLERIES = get_all_galleries()
+
+
+@app.route("/upload_images", methods=["POST"])
+@login_required
+def upload_images():
+    # 1. 从请求中获取文件列表
+    uploaded_files = request.files.getlist("images")
+
+    if not uploaded_files:
+        print(f"[操作] 用户 {current_user.username} 上传图片 - 失败: 没有选择任何文件")
+        return jsonify({"status": "error", "message": "没有选择任何文件。"}), 400
+
+    pil_images = []
+    pic_names = []
+
+    # 2. 将上传的文件转换为 PIL Image 对象和安全的文件名
+    for file in uploaded_files:
+        if file and file.filename:
+            try:
+                # 使用 Pillow 打开图片
+                img = Image.open(file.stream).convert("RGB")
+                pil_images.append(img)
+
+                # 使用 werkzeug 提供的函数来获取安全的文件名，并去除扩展名
+                # 例如: 'My Cool Picture.jpg' -> 'My_Cool_Picture'
+                base_filename = os.path.splitext(secure_filename(file.filename))[0]
+                pic_names.append(base_filename)
+
+            except Exception as e:
+                print(f"无法处理文件 {file.filename}: {e}")
+                # 如果一个文件有问题，可以跳过它或返回错误
+                continue
+
+    if not pil_images:
+        print(
+            f"[操作] 用户 {current_user.username} 上传图片 - 失败: 所有文件都无法处理"
+        )
+        return jsonify({"status": "error", "message": "所有文件都无法处理。"}), 400
+
+    try:
+        # 3. 调用您提供的核心函数
+        insert_imgs(imgs=pil_images, pic_names=pic_names)
+
+        message = f"成功处理并上传了 {len(pil_images)} 张图片。"
+        print(
+            f"[操作] 用户 {current_user.username} 上传了 {len(pil_images)} 张图片 - 成功"
+        )
+        return jsonify({"status": "success", "message": message}), 200
+
+    except Exception as e:
+        # insert_imgs 内部有自己的异常处理和回滚逻辑，但我们在这里捕获以防万一
+        print(f"调用 insert_imgs 时发生未知错误: {e}")
+        return jsonify({"status": "error", "message": f"服务器内部错误: {e}"}), 500
+
+
+def search_image_by_image(img: Image):
+    """
+    根据输入的图片，使用 OpenCLIP 模型提取嵌入，并在 pgvector 中搜索最相似的图片。
+    :param img: 输入的 PIL Image 对象
+    :return: 返回最相似图片的索引和分数
+    """
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    global image_model, preprocess
+    image_model.to(device)
+
+    # 处理调色板图片的透明度
+    if img.mode == "P" and "transparency" in img.info:
+        # 转换为RGBA并创建白色背景
+        img = img.convert("RGBA")
+        background = Image.new("RGBA", img.size, (255, 255, 255))
+        img = Image.alpha_composite(background, img).convert("RGB")
+    else:
+        # 否则直接转换为RGB
+        img = img.convert("RGB")
+
+    # 预处理图片并提取嵌入
+    inputs = preprocess(img).unsqueeze(0).to(device)
+    with torch.no_grad():
+        image_features = image_model.encode_image(inputs)
+    vector = image_features.cpu().numpy()[0]
+
+    # 在 pgvector 中搜索最相似的图片
+    ids, scores = search_similar_images(vector, 20)
+
+    return ids, scores
+
+
+# 将原来的 /search_img 路由替换为以下版本
+@app.route("/search_img", methods=["GET", "POST"])  # 1. 同时允许 GET 和 POST
+@login_required
+def search_img():
+    global latest_results, latest_search_tags
+
+    # 2. 处理初始的图片上传
+    if request.method == "POST":
+        uploaded_file = request.files.get("image")
+        if not uploaded_file or uploaded_file.filename == "":
+            return redirect(url_for("index"))
+
+        try:
+            img = Image.open(uploaded_file.stream).convert("RGB")
+            idxs, scores = search_image_by_image(img)
+            latest_results = [get_image_hash_by_id(int(i)) for i in idxs]
+            latest_results = [i for i in latest_results if i is not None]
+            latest_search_tags = "[相似图片搜索结果]"
+            session["NLP_MATCH"] = False
+            session["EXACTMATCH"] = False
+            # 3. 关键改动：重定向到GET路由，这为分页创建了一个干净的URL
+            return redirect(url_for("search_img"))
+        except Exception as e:
+            print(f"Error during image search: {e}")
+            return redirect(url_for("index"))
+
+    # 4. 处理分页请求 (GET)
+    # 这段代码现在会处理初始重定向和所有后续的分页点击
+    page = request.args.get("page", 1, type=int)
+    per_page = IMG_PER_PG
+
+    total_images = len(latest_results)
+    if total_images == 0:
+        return render_template(
+            "results.html",
+            images=None,
+            Username=current_user.username,
+            init_tags=latest_search_tags,
+            darkmode=session.get("DarkMode", True),
+            search_endpoint="search_img",  # 传递端点名称
+        )
+
+    total_pages = (total_images + per_page - 1) // per_page
+    start_idx = (page - 1) * per_page
+    end_idx = start_idx + per_page
+    images_paginated = latest_results[start_idx:end_idx]
+
+    images = [
+        MImage(
+            image_id,
+            get_image_tags(image_id),
+            get_image_id_by_hash(image_id),
+            is_user_like(get_image_id_by_hash(image_id), current_user.id),
+        )
+        for image_id in images_paginated
+    ]
+
+    start_page = max(page - 1, 1)
+    end_page = min(page + 1, total_pages)
+
+    return render_template(
+        "results.html",
+        images=images,
+        Username=current_user.username,
+        init_tags=latest_search_tags,
+        exactmatch=False,
+        nlpsearch=False,
+        phoneua=session.get("PHONEUA", False),
+        current_page=page,
+        total_pages=total_pages,
+        start_page=start_page,
+        end_page=end_page,
+        total_count=total_images,
+        darkmode=session.get("DarkMode", True),
+        search_endpoint="search_img",  # 5. 告诉模板当前是图片搜索的分页
+    )
 
 
 @app.after_request
@@ -109,7 +411,23 @@ def search():
     if not tags == latest_search_tags or (
         prev_exact != exact_match or prev_nlp != nlp_match
     ):
-        latest_results = search_images_by_tags(tags.split(","), exact_match)
+        if nlp_match:
+            print(f"使用自然语言搜索 {tags}")
+            try:
+                idxs, scores = search_by_text(tags, TOP_K, TOP_P)
+                latest_results = [get_image_hash_by_id(int(i)) for i in idxs]
+                # remove None
+                latest_results = [i for i in latest_results if i is not None]
+                print(
+                    f"res: {[(int(idxs[i]),float(scores[i])) for i in range(len(idxs))]}"
+                )
+            except Exception as e:
+                print("自然语言搜索失败，已切换回标签搜索", e)
+                print("".join(traceback.format_tb(e.__traceback__)))
+                session["NLP_MATCH"] = False
+                latest_results = search_images_by_tags(tags.split(","), exact_match)
+        else:
+            latest_results = search_images_by_tags(tags.split(","), exact_match)
 
         latest_search_tags = tags
 
