@@ -43,6 +43,8 @@ text_model = pt_multilingual_clip.MultilingualCLIP.from_pretrained(
 tokenizer = transformers.AutoTokenizer.from_pretrained(
     "M-CLIP/XLM-Roberta-Large-Vit-B-16Plus", local_files_only=True
 )
+if not os.path.exists(OPENCLIP_WEIGHTS):
+    raise FileNotFoundError(f"缺少 OpenCLIP 权重文件: {OPENCLIP_WEIGHTS}")
 image_model, _, preprocess = open_clip.create_model_and_transforms(
     "ViT-B-16-plus-240", pretrained=OPENCLIP_WEIGHTS
 )
