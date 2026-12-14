@@ -897,3 +897,264 @@ function createGallery() {
     });
 }
 
+// ── Multi-select state machine ───────────────────────────────────
+var MultiSelect = (function () {
+    var STORAGE_KEY = 'multiselect-ids';
+    var state = { active: false, selected: new Set() };
+    var toolbar = null;
+
+    function saveToStorage() {
+        var ids = Array.from(state.selected);
+        if (ids.length > 0) {
+            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(ids));
+        } else {
+            sessionStorage.removeItem(STORAGE_KEY);
+        }
+    }
+
+    function loadFromStorage() {
+        try {
+            var raw = sessionStorage.getItem(STORAGE_KEY);
+            return raw ? JSON.parse(raw) : [];
+        } catch (e) { return []; }
+    }
+
+    function getToolbar() {
+        if (toolbar) return toolbar;
+        toolbar = document.getElementById('selection-toolbar');
+        return toolbar;
+    }
+
+    function updateToolbar() {
+        var tb = getToolbar();
+        if (!tb) return;
+        var count = state.selected.size;
+        var imageGrid = document.getElementById('image_grid');
+        var galleryName = imageGrid ? (imageGrid.dataset.galleryName || '') : '';
+        var isInGallery = galleryName !== '' && galleryName !== '所有图片' && galleryName !== '未归类' && galleryName !== '上传图片';
+
+        if (!state.active || count === 0) {
+            tb.classList.remove('selection-toolbar-enter');
+            tb.classList.add('selection-toolbar-exit');
+            clearTimeout(tb._exitTimer);
+            tb._exitTimer = setTimeout(function () { tb.innerHTML = ''; }, 250);
+            return;
+        }
+
+        var html = '';
+        html += '<span class="text-gray-800 dark:text-gray-200 font-semibold text-sm whitespace-nowrap">已选择 <span id="selected-count">' + count + '</span> 张</span>';
+        html += '<button onclick="MultiSelect.batchAddToGallery()" class="flex items-center gap-1 px-3 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 text-xs font-semibold smooth--trans whitespace-nowrap">';
+        html += '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10.5v6m3-3H9m4.06-7.19l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12A2.25 2.25 0 004.5 20.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z"/></svg>';
+        html += '添加到相册</button>';
+        if (isInGallery) {
+            html += '<button onclick="MultiSelect.batchRemoveFromGallery(\'' + galleryName.replace(/'/g, "\\'") + '\')" class="flex items-center gap-1 px-3 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 text-xs font-semibold smooth--trans whitespace-nowrap">';
+            html += '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M22 10.5h-6m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z"/></svg>';
+            html += '从相册移除</button>';
+        }
+        html += '<button onclick="MultiSelect.batchDelete()" class="flex items-center gap-1 px-3 py-1.5 rounded-full bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold smooth--trans whitespace-nowrap">';
+        html += '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>';
+        html += '删除</button>';
+        html += '<button onclick="MultiSelect.exit()" class="ml-1 p-1.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 dark:text-gray-500 smooth--trans">';
+        html += '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>';
+        html += '</button>';
+
+        clearTimeout(tb._exitTimer);
+        tb.innerHTML = html;
+        tb.classList.remove('selection-toolbar-exit');
+        tb.classList.add('selection-toolbar-enter');
+    }
+
+    function updateCardUI(imageId) {
+        var card = document.getElementById('image-' + imageId);
+        if (!card) return;
+        if (state.selected.has(imageId)) {
+            card.classList.add('image-card-selected');
+        } else {
+            card.classList.remove('image-card-selected');
+        }
+        var cb = document.getElementById('select-' + imageId);
+        if (cb) cb.checked = state.selected.has(imageId);
+    }
+
+    function getSelectedIds() {
+        return Array.from(state.selected);
+    }
+
+    function doBatchFetch(url, body, opts, onSuccess) {
+        var evId = opts.id || ('batch-' + Date.now());
+        // showToast(opts.loadingMsg || '正在处理...', 'loading', { id: evId });
+        fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success) {
+                    showToast(d.message || '操作成功', 'success', { id: evId, replace: true });
+                    if (onSuccess) onSuccess(d);
+                } else {
+                    showToast(d.message || '操作失败', 'error', { id: evId, replace: true });
+                }
+            })
+            .catch(function () { showToast('发生错误，请稍后再试', 'error', { id: evId, replace: true }); });
+    }
+
+    // Restore selection from sessionStorage for current page's images
+    function restoreSelection() {
+        var saved = loadFromStorage();
+        if (saved.length === 0) return;
+        saved.forEach(function (id) {
+            state.selected.add(id);
+            updateCardUI(id);
+        });
+        if (state.selected.size > 0) {
+            updateToolbar();
+        }
+    }
+
+    return {
+        isActive: function () { return state.active; },
+
+        enter: function () {
+            state.active = true;
+            state.selected.clear();
+            document.body.classList.add('multi-select-active');
+            restoreSelection();
+        },
+
+        exit: function () {
+            sessionStorage.removeItem(STORAGE_KEY);
+            document.querySelectorAll('.multi-select-checkbox input[type="checkbox"]').forEach(function (cb) { cb.checked = false; });
+            document.querySelectorAll('.image-card-selected').forEach(function (card) { card.classList.remove('image-card-selected'); });
+            state.active = false;
+            state.selected.clear();
+            document.body.classList.remove('multi-select-active');
+            updateToolbar();
+        },
+
+        toggle: function (imageId) {
+            if (!state.active) return;
+            if (state.selected.has(imageId)) {
+                state.selected.delete(imageId);
+            } else {
+                state.selected.add(imageId);
+            }
+            updateCardUI(imageId);
+            updateToolbar();
+            saveToStorage();
+        },
+
+        getSelectedIds: getSelectedIds,
+
+        batchLike: function () {
+            var ids = getSelectedIds();
+            if (ids.length === 0) { showToast('请先选择图片', 'warning'); return; }
+            doBatchFetch('/batch_toggle_like', { image_ids: ids },
+                { loadingMsg: '正在批量喜欢...' },
+                function () {
+                    sessionStorage.removeItem(STORAGE_KEY);
+                    MultiSelect.exit();
+                    setTimeout(function () { location.reload(); }, 600);
+                });
+        },
+
+        batchAddToGallery: function () {
+            var ids = getSelectedIds();
+            if (ids.length === 0) { showToast('请先选择图片', 'warning'); return; }
+            fetch('/get_galleries')
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    var names = d.galleries || [];
+                    showPrompt('添加到相册', {
+                        placeholder: '输入相册名称',
+                        suggestions: names,
+                        showCreateIfNew: true,
+                        createLabel: '创建并添加所选图片到相册'
+                    }, function (galleryName) {
+                        if (!galleryName || !galleryName.trim()) return;
+                        var name = galleryName.trim();
+                        var bEvId = 'batch-add-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
+                        showToast('正在批量添加...', 'loading', { id: bEvId });
+                        doBatchFetch('/batch_add_to_gallery', { image_ids: ids, gallery_name: name },
+                            { id: bEvId, loadingMsg: '正在批量添加...' },
+                            function () { MultiSelect.exit(); });
+                    });
+                });
+        },
+
+        batchRemoveFromGallery: function (galleryName) {
+            var ids = getSelectedIds();
+            if (ids.length === 0) { showToast('请先选择图片', 'warning'); return; }
+            showConfirm('确定要从 "' + galleryName + '" 中移除 ' + ids.length + ' 张图片吗？', function (ok) {
+                if (!ok) return;
+                doBatchFetch('/batch_remove_from_gallery', { image_ids: ids, gallery_name: galleryName },
+                    { loadingMsg: '正在批量移除...' },
+                    function () {
+                        sessionStorage.removeItem(STORAGE_KEY);
+                        MultiSelect.exit();
+                        setTimeout(function () { location.reload(); }, 800);
+                    });
+            });
+        },
+
+        batchDelete: function () {
+            var ids = getSelectedIds();
+            if (ids.length === 0) { showToast('请先选择图片', 'warning'); return; }
+            showConfirm('确定要删除 ' + ids.length + ' 张图片吗？此操作不可撤销。', function (ok) {
+                if (!ok) return;
+                doBatchFetch('/batch_delete_image', { image_ids: ids },
+                    { loadingMsg: '正在批量删除...' },
+                    function () {
+                        sessionStorage.removeItem(STORAGE_KEY);
+                        MultiSelect.exit();
+                        setTimeout(function () { location.reload(); }, 800);
+                    });
+            });
+        }
+    };
+})();
+
+// ── Global multi-select toggle ────────────────────────────────────
+function toggleMultiSelectMode() {
+    if (MultiSelect.isActive()) {
+        MultiSelect.exit();
+    } else {
+        MultiSelect.enter();
+    }
+}
+
+function toggleImageSelection(imageId) {
+    MultiSelect.toggle(imageId);
+}
+
+// ── Delegated click handler for card selection ────────────────────
+document.addEventListener('click', function (e) {
+    if (!MultiSelect.isActive()) return;
+    if (e.target.closest('button') || e.target.closest('input') || e.target.closest('a') ||
+        e.target.closest('.more-menu') || e.target.closest('#prompt-overlay')) return;
+    var el = e.target;
+    while (el) {
+        if (el.id) {
+            var match = el.id.match(/^image-(\d+)$/);
+            if (match) {
+                MultiSelect.toggle(parseInt(match[1], 10));
+                return;
+            }
+        }
+        el = el.parentElement;
+    }
+});
+
+// ── Auto-restore multi-select on page load ────────────────────────
+(function () {
+    try {
+        var raw = sessionStorage.getItem('multiselect-ids');
+        if (raw) {
+            var ids = JSON.parse(raw);
+            if (ids.length > 0) {
+                MultiSelect.enter();
+            }
+        }
+    } catch (e) {}
+})();
