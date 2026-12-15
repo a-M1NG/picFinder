@@ -12,5 +12,20 @@
     max-width: 560px;
     aspect-ratio: 2 / 1;
     min-width: 0;
-    overflow: hidden;
+}
+
+/* 保留卡片两侧圆角，同时让“更多”菜单可以溢出到卡片外 */
+.image-card > .image-card-image {
+    border-top-left-radius: 1.5rem;
+    border-bottom-left-radius: 1.5rem;
+}
+
+.image-card > .image-card-image > img {
+    border-top-left-radius: 1.5rem;
+    border-bottom-left-radius: 1.5rem;
+}
+
+.image-card > .image-card-tags {
+    border-top-right-radius: 1.5rem;
+    border-bottom-right-radius: 1.5rem;
 }
