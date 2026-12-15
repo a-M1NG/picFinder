@@ -1007,6 +1007,155 @@ def toggle_like():
     return toggle_like_image(image_id, current_user.id)
 
 
+@app.route("/batch_toggle_like", methods=["POST"])
+@login_required
+def batch_toggle_like():
+    data = request.get_json()
+    image_ids = data.get("image_ids", [])
+    if not image_ids or not isinstance(image_ids, list):
+        return jsonify({"success": False, "message": "参数无效"})
+    liked = 0
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            for img_id in image_ids:
+                cursor.execute(
+                    "INSERT INTO user_liked (image_id, uid) VALUES (%s, %s) "
+                    "ON CONFLICT DO NOTHING",
+                    (img_id, current_user.id),
+                )
+                liked += cursor.rowcount
+        conn.commit()
+        print(
+            f"[操作] 用户 {current_user.username} 批量喜欢 {liked}/{len(image_ids)} 张图片 - 成功"
+        )
+        return jsonify(
+            {"success": True, "count": liked, "message": f"已喜欢 {liked} 张图片"}
+        )
+    except Exception as e:
+        conn.rollback()
+        print(f"[操作] 用户 {current_user.username} 批量喜欢图片 - 失败: {e}")
+        return jsonify({"success": False, "message": f"操作失败: {e}"})
+    finally:
+        conn.close()
+
+
+@app.route("/batch_add_to_gallery", methods=["POST"])
+@login_required
+def batch_add_to_gallery():
+    data = request.get_json()
+    image_ids = data.get("image_ids", [])
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_ids or not isinstance(image_ids, list) or not gallery_name:
+        return jsonify({"success": False, "message": "参数无效"})
+    if is_gallery_protected(gallery_name):
+        return jsonify({"success": False, "message": "不能添加到受保护的相册"})
+    gid, _ = create_gallery_if_not_exists(gallery_name)
+    if gid is None:
+        return jsonify({"success": False, "message": "创建相册失败"})
+    added = 0
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            for img_id in image_ids:
+                cursor.execute(
+                    "INSERT INTO gallery_image (image_id, gallery_id) VALUES (%s, %s) "
+                    "ON CONFLICT DO NOTHING",
+                    (img_id, gid),
+                )
+                added += cursor.rowcount
+        conn.commit()
+        global ALL_GALLERIES
+        ALL_GALLERIES = get_all_galleries()
+        print(
+            f"[操作] 用户 {current_user.username} 批量添加 {added}/{len(image_ids)} 张图片到相册 '{gallery_name}' - 成功"
+        )
+        return jsonify(
+            {
+                "success": True,
+                "count": added,
+                "message": f"已将 {added} 张图片添加到相册",
+            }
+        )
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"success": False, "message": f"操作失败: {e}"})
+    finally:
+        conn.close()
+
+
+@app.route("/batch_remove_from_gallery", methods=["POST"])
+@login_required
+def batch_remove_from_gallery():
+    data = request.get_json()
+    image_ids = data.get("image_ids", [])
+    gallery_name = data.get("gallery_name", "").strip()
+    if not image_ids or not isinstance(image_ids, list) or not gallery_name:
+        return jsonify({"success": False, "message": "参数无效"})
+    if is_gallery_protected(gallery_name):
+        return jsonify({"success": False, "message": "不能从受保护的相册中移除"})
+    removed = 0
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            for img_id in image_ids:
+                cursor.execute(
+                    "DELETE FROM gallery_image gi USING gallery g "
+                    "WHERE gi.gallery_id = g.id AND g.name=%s AND gi.image_id=%s",
+                    (gallery_name, img_id),
+                )
+                removed += cursor.rowcount
+        conn.commit()
+        print(
+            f"[操作] 用户 {current_user.username} 批量从相册 '{gallery_name}' 移除 {removed} 张图片 - 成功"
+        )
+        return jsonify(
+            {
+                "success": True,
+                "count": removed,
+                "message": f"已从相册中移除 {removed} 张图片",
+            }
+        )
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"success": False, "message": f"操作失败: {e}"})
+    finally:
+        conn.close()
+
+
+@app.route("/batch_delete_image", methods=["POST"])
+@login_required
+def batch_delete_image():
+    data = request.get_json()
+    image_ids = data.get("image_ids", [])
+    if not image_ids or not isinstance(image_ids, list):
+        return jsonify({"success": False, "message": "参数无效"})
+    deleted = []
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            for img_id in image_ids:
+                cursor.execute("DELETE FROM image WHERE id=%s", (img_id,))
+                if cursor.rowcount > 0:
+                    deleted.append(int(img_id))
+        conn.commit()
+        print(
+            f"[操作] 用户 {current_user.username} 批量删除 {len(deleted)}/{len(image_ids)} 张图片 - 成功"
+        )
+        return jsonify(
+            {
+                "success": True,
+                "count": len(deleted),
+                "message": f"已删除 {len(deleted)} 张图片",
+            }
+        )
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"success": False, "message": f"操作失败: {e}"})
+    finally:
+        conn.close()
+
+
 @app.route("/toggle_darkmode", methods=["POST"])
 def toggle_darkmode():
     session["DarkMode"] = not session.get("DarkMode", False)
