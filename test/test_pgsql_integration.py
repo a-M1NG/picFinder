@@ -280,6 +280,30 @@ def test_upload_search_delete(client):
     print("upload/search/delete ok")
 
 
+def test_batch_delete(client):
+    ids = [upload_one(client, name)[0] for name in UPLOAD_NAMES[1:]]
+    response = client.post("/batch_delete_image", json={"image_ids": ids})
+    assert response.get_json()["count"] == 2, response.get_json()
+    assert not fetch_all("SELECT id FROM image WHERE id = ANY(%s)", (ids,))
+    print("batch delete ok")
+
+
+def test_admin(client):
+    response = client.get("/admin")
+    assert response.status_code == 200
+    username = TEST_USER_2
+    response = client.post(
+        "/register", json={"username": username, "password": "another-password"}
+    )
+    assert response.get_json()["success"], response.get_json()
+    user = fetch_one("SELECT uid FROM users WHERE username = %s", (username,))
+    assert user, "注册的用户没有写入 users 表"
+    response = client.post("/delete_user", json={"user_id": user["uid"]})
+    assert response.get_json()["success"], response.get_json()
+    assert not fetch_one("SELECT 1 FROM users WHERE username = %s", (username,))
+    print("admin ok")
+
+
 def main():
     cleanup()
     make_test_user()
@@ -294,6 +318,8 @@ def main():
         test_like(client, first)
         test_gallery_crud(client, first)
         test_upload_search_delete(client)
+        test_batch_delete(client)
+        test_admin(client)
         print("全部测试通过")
     finally:
         cleanup(client)
