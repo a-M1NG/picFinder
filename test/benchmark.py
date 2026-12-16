@@ -382,3 +382,274 @@ def exp_latency():
     RESULTS["table_6_5_summary"] = summary
 
 
+# =========================================================================
+#  Experiment 4: Index Building Performance (Table 6.6)
+# =========================================================================
+
+def exp_index_building():
+    print("\n" + "=" * 60)
+    print("实验 4: 索引构建性能 (表 6.6)")
+    print("=" * 60)
+
+    conn = mysql.connector.connect(**DB_CONFIG)
+    cur = conn.cursor()
+    cur.execute("SELECT filepath FROM image ORDER BY id")
+    paths = [r[0] for r in cur.fetchall()]
+    cur.close(); conn.close()
+    total = len(paths)
+    print(f"  {total} images in DB")
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    import open_clip
+    tmp_model, _, tmp_preproc = open_clip.create_model_and_transforms(
+        "ViT-B-16-plus-240", pretrained="laion400m_e32")
+    tmp_model.to(device); tmp_model.eval()
+
+    total_ms = 0.0; count = 0
+    print(f"  Encoding on {device} ...")
+    for i, fp in enumerate(paths):
+        if not os.path.exists(fp):
+            continue
+        try:
+            img = Image.open(fp).convert("RGB")
+            inp = tmp_preproc(img).unsqueeze(0).to(device)
+            cuda_sync()
+            t0 = time.perf_counter()
+            with torch.no_grad():
+                tmp_model.encode_image(inp)
+            cuda_sync()
+            total_ms += (time.perf_counter() - t0) * 1000
+            count += 1
+        except Exception:
+            pass
+        if (i + 1) % 500 == 0:
+            print(f"    {i+1}/{total} ({count} ok)")
+
+    avg_ms = total_ms / count if count else 0
+    print(f"  Done: {count} images in {total_ms/1000:.1f}s  "
+          f"avg {avg_ms:.1f}ms/img")
+    RESULTS["table_6_6"] = {
+        "total_in_db": total, "encoded": count, "device": device,
+        "total_time_sec": round(total_ms / 1000, 1),
+        "avg_per_image_ms": round(avg_ms, 1),
+    }
+
+
+# =========================================================================
+#  Experiment 5: Parameter Impact (Section 6.3.3)
+# =========================================================================
+
+def exp_parameter_impact():
+    print("\n" + "=" * 60)
+    print("实验 5: 参数影响分析 (6.3.3)")
+    print("=" * 60)
+
+    queries = [q[0] for q in QUERIES_8]
+    # pre-encode all queries (CPU)
+    vecs = []
+    for q in queries:
+        with torch.no_grad():
+            res = text_model.forward(q, tokenizer)
+        v = res.cpu().numpy()[0]
+        faiss.normalize_L2(v.reshape(1, -1))
+        vecs.append(v)
+
+    # -- top_k sweep --
+    print("  [5a] top_k sweep ...")
+    k_vals = [10, 20, 50, 100, 200, 500]
+    k_sweep = []
+    for k in k_vals:
+        times = []
+        total_after = 0
+        for v in vecs:
+            t0 = time.perf_counter()
+            D, I = vector_index.search(v.reshape(1, -1), k)
+            times.append((time.perf_counter() - t0) * 1000)
+            total_after += (D[0] >= 0.10).sum()
+        k_sweep.append({"top_k": k,
+                        "search_time_ms": round(statistics.mean(times), 2),
+                        "avg_results_p10": round(total_after / len(vecs), 1)})
+        print(f"    k={k:3d}  search={k_sweep[-1]['search_time_ms']:.2f}ms  "
+              f"avg_results={k_sweep[-1]['avg_results_p10']:.0f}")
+    RESULTS["fig_6_4_data"] = k_sweep
+
+    # -- top_p sweep --
+    print("  [5b] top_p sweep ...")
+    p_vals = [0.05, 0.10, 0.15, 0.20, 0.30, 0.40]
+    p_sweep = []
+    for p in p_vals:
+        counts = []
+        for v in vecs:
+            D, I = vector_index.search(v.reshape(1, -1), 100)
+            counts.append((D[0] >= p).sum())
+        p_sweep.append({"top_p": p,
+                        "avg_result_count": round(statistics.mean(counts), 1)})
+        print(f"    p={p:.2f}  avg_results={p_sweep[-1]['avg_result_count']:.0f}")
+    RESULTS["fig_6_5_data"] = p_sweep
+
+
+# =========================================================================
+#  Experiment 6: Semantic vs Tag Retrieval (Table 6.7)
+# =========================================================================
+
+def exp_semantic_vs_tag():
+    print("\n" + "=" * 60)
+    print("实验 6: 语义检索 vs 标签检索 (表 6.7)")
+    print("=" * 60)
+
+    rows = []
+    for qid, query, lang, qtype in QUERIES_20:
+        # Semantic search
+        ids, scores = search_by_text(query, vector_index,
+                                     top_k=100, top_p=TOP_P)
+        sem_top20 = ids[:20]
+        sem_meta = get_meta(sem_top20)
+
+        # Tag fuzzy search
+        is_cn = any('一' <= c <= '鿿' for c in query)
+        if is_cn:
+            keywords = [query]
+        else:
+            stop = {'the', 'and', 'for', 'with', 'from', 'that', 'this', 'of', 'on', 'in', 'at'}
+            keywords = [w.lower() for w in query.split()
+                        if len(w) > 2 and w.lower() not in stop]
+            if not keywords:
+                keywords = [query]
+        tag_hashes = search_images_by_tags(keywords, exact_match=False)[:20]
+        tag_meta = []
+        for h in tag_hashes:
+            iid = get_image_id_by_hash(h)
+            tag_meta.append({"id": iid, "hash": h,
+                             "tags": get_image_tags(h),
+                             "path": get_image_path_by_hash(h)})
+
+        rows.append({
+            "id": qid, "query": query, "language": lang, "type": qtype,
+            "semantic_top20_ids": [int(x) for x in sem_top20],
+            "semantic_top20_scores": [float(x) for x in scores[:20]],
+            "semantic_top20_meta": sem_meta,
+            "tag_top20_count": len(tag_hashes),
+            "tag_top20_meta": tag_meta,
+        })
+        print(f"  #{qid:2d} [{lang}/{qtype}] \"{query}\"  "
+              f"sem={len(sem_top20)}  tag={len(tag_hashes)}")
+    RESULTS["table_6_7"] = rows
+
+
+# =========================================================================
+#  Experiment 8: Single-tag "flower" count (Section 6.2.3)
+# =========================================================================
+
+def exp_single_tag_flower():
+    print("\n" + "=" * 60)
+    print("实验 8: 单标签 flower 检索 (6.2.3 节)")
+    print("=" * 60)
+    exact = search_images_by_tags(["flower"], exact_match=True)
+    fuzzy = search_images_by_tags(["flower"], exact_match=False)
+    print(f"  flower 精确匹配: {len(exact)}  模糊匹配: {len(fuzzy)}")
+    RESULTS["single_tag_flower"] = {"exact_count": len(exact),
+                                     "fuzzy_count": len(fuzzy)}
+
+
+# =========================================================================
+#  Experiment 4b: CPU Index Building (Table 6.6 CPU row)
+# =========================================================================
+
+def exp_index_building_cpu():
+    print("\n" + "=" * 60)
+    print("实验 4b: 索引构建性能 CPU (表 6.6)")
+    print("=" * 60)
+    conn = mysql.connector.connect(**DB_CONFIG)
+    cur = conn.cursor()
+    cur.execute("SELECT filepath FROM image ORDER BY id")
+    paths = [r[0] for r in cur.fetchall()]
+    cur.close(); conn.close()
+    total = len(paths)
+    print(f"  {total} images, encoding on CPU ...")
+    import open_clip
+    tmp_model, _, tmp_preproc = open_clip.create_model_and_transforms(
+        "ViT-B-16-plus-240", pretrained="laion400m_e32")
+    tmp_model.to("cpu"); tmp_model.eval()
+    total_ms = 0.0; count = 0
+    for i, fp in enumerate(paths):
+        if not os.path.exists(fp):
+            continue
+        try:
+            img = Image.open(fp).convert("RGB")
+            inp = tmp_preproc(img).unsqueeze(0)
+            t0 = time.perf_counter()
+            with torch.no_grad():
+                tmp_model.encode_image(inp)
+            total_ms += (time.perf_counter() - t0) * 1000
+            count += 1
+        except Exception:
+            pass
+        if (i + 1) % 500 == 0:
+            print(f"    {i+1}/{total} ({count} ok)")
+    avg_ms = total_ms / count if count else 0
+    print(f"  Done: {count} images in {total_ms/1000:.1f}s  avg {avg_ms:.1f}ms/img")
+    RESULTS["table_6_6_cpu"] = {"total_in_db": total, "encoded": count,
+                                 "device": "cpu",
+                                 "total_time_sec": round(total_ms/1000, 1),
+                                 "avg_per_image_ms": round(avg_ms, 1)}
+
+
+# =========================================================================
+#  Experiment 7: Image Search Qualitative (Section 6.2.2)
+# =========================================================================
+
+def exp_image_search():
+    print("\n" + "=" * 60)
+    print("实验 7: 以图搜图定性测试 (6.2.2 节)")
+    print("=" * 60)
+
+    conn = mysql.connector.connect(**DB_CONFIG)
+    cur = conn.cursor()
+    cur.execute("SELECT id, filepath FROM image ORDER BY RAND() LIMIT 5")
+    samples = cur.fetchall()
+    cur.close(); conn.close()
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    image_model.to(device)
+    image_model.eval()
+
+    rows = []
+    for query_id, fp in samples:
+        if not os.path.exists(fp):
+            continue
+        img = Image.open(fp).convert("RGB")
+        inp = preprocess(img).unsqueeze(0).to(device)
+        with torch.no_grad():
+            feats = image_model.encode_image(inp)
+        vec = feats.cpu().detach().numpy()[0]
+        faiss.normalize_L2(vec.reshape(1, -1))
+
+        # Search top-21 (index 0 is often self if in DB)
+        D, I = vector_index.search(vec.reshape(1, -1), 21)
+        # Exclude the query image itself
+        mask = I[0] != query_id
+        top_ids = I[0][mask][:5]
+        top_scores = D[0][mask][:5]
+        top_meta = get_meta([int(x) for x in top_ids])
+
+        rows.append({
+            "query_id": int(query_id),
+            "query_path": fp,
+            "query_fname": os.path.basename(fp),
+            "top5_ids": [int(x) for x in top_ids],
+            "top5_scores": [float(x) for x in top_scores],
+            "top5_meta": top_meta,
+        })
+
+        fname = os.path.basename(fp)
+        print(f"\n  Query: ID={query_id} [{fname}]")
+        for j, (iid, score, m) in enumerate(zip(top_ids, top_scores, top_meta)):
+            tags_str = ", ".join(m["tags"][:5])
+            rfname = os.path.basename(m["path"])
+            print(f"    Top-{j+1}: ID={int(iid)} score={score:.4f} "
+                  f"[{rfname}] tags={tags_str}")
+
+    image_model.to("cpu")
+    RESULTS["image_search"] = rows
+
+
