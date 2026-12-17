@@ -537,6 +537,148 @@ def exp_semantic_vs_tag():
 
 
 # =========================================================================
+#  Plotting
+# =========================================================================
+
+def setup_matplotlib():
+    import glob as _glob
+    import matplotlib
+    matplotlib.use("Agg")
+    # Clear stale font cache
+    for fc in _glob.glob(os.path.join(matplotlib.get_cachedir(), "fontlist*")):
+        try:
+            os.remove(fc)
+        except Exception:
+            pass
+    import matplotlib.pyplot as plt
+    import matplotlib.font_manager as fm
+
+    # Register ALL system font files individually
+    for base in ["/usr/share/fonts", os.path.expanduser("~/.local/share/fonts")]:
+        if not os.path.exists(base):
+            continue
+        for ext in ["*.ttf", "*.otf", "*.ttc"]:
+            for fp in _glob.glob(os.path.join(base, "**", ext), recursive=True):
+                try:
+                    fm.fontManager.addfont(fp)
+                except Exception:
+                    pass
+
+    # font.sans-serif stack: Times New Roman for English,
+    # WenQuanYi Zen Hei for Chinese (both verified to render correctly)
+    plt.rcParams["font.family"] = "sans-serif"
+    plt.rcParams["font.sans-serif"] = [
+        "WenQuanYi Zen Hei",
+        "Times New Roman",
+        "DejaVu Sans",
+    ]
+    plt.rcParams["axes.unicode_minus"] = False
+    print("  Matplotlib fonts: Times New Roman + WenQuanYi Zen Hei")
+    return plt
+
+
+def plot_fig_6_3(plt, results, out_dir):
+    """Latency decomposition stacked bar chart."""
+    data = results["table_6_5_summary"]
+    labels = [d["mode"] for d in data]
+    def v(d, k):
+        x = d[k]; return x if isinstance(x, (int, float)) else 0
+
+    encode = [v(d, "编码耗时_ms") for d in data]
+    search = [v(d, "搜索耗时_ms") for d in data]
+    mysql  = [v(d, "MySQL查询耗时_ms") for d in data]
+    totals = [v(d, "总延迟_ms") for d in data]
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    x = range(len(labels))
+    w = 0.55
+    ax.bar(x, encode, w, label="编码耗时", color="#4A90D9")
+    ax.bar(x, search, w, bottom=encode, label="FAISS搜索耗时", color="#F5A623")
+    ax.bar(x, mysql, w, bottom=[e+s for e, s in zip(encode, search)],
+           label="MySQL查询耗时", color="#7ED321")
+    for i, t in enumerate(totals):
+        if t > 0:
+            ax.text(i, t + 2, f"{t:.0f}", ha="center", fontsize=8)
+    ax.set_xticks(list(x))
+    ax.set_xticklabels(labels, fontsize=8, rotation=15, ha="right")
+    ax.set_ylabel("Delay (ms)", fontsize=10)
+    ax.legend(fontsize=8, loc="upper right")
+    ax.set_ylim(0, max(totals) * 1.2 + 5)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "fig_6-3_latency.png"), dpi=200)
+    print("  Fig 6.3 saved")
+
+
+def plot_fig_6_4(plt, results, out_dir):
+    """top_k impact on search time."""
+    data = results["fig_6_4_data"]
+    k_vals = [d["top_k"] for d in data]
+    times = [d["search_time_ms"] for d in data]
+
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(k_vals, times, "o-", color="#4A90D9", lw=1.8, markersize=6)
+    ax.set_xscale("log")
+    ax.set_xticks(k_vals)
+    ax.set_xticklabels([str(k) for k in k_vals])
+    ax.set_xlabel("top_k", fontsize=10)
+    ax.set_ylabel("FAISS Search Time (ms)", fontsize=10)
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "fig_6-4_topk.png"), dpi=200)
+    print("  Fig 6.4 saved")
+
+
+def plot_fig_6_5(plt, results, out_dir):
+    """top_p impact on result count."""
+    data = results["fig_6_5_data"]
+    p_vals = [d["top_p"] for d in data]
+    counts = [d["avg_result_count"] for d in data]
+
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(p_vals, counts, "s-", color="#F5A623", lw=1.8, markersize=6)
+    ax.axvline(x=TOP_P, color="gray", ls="--", alpha=0.5)
+    y_max = max(float(c) for c in counts)
+    ax.annotate(f"top_p={TOP_P}", xy=(TOP_P, y_max * 0.92),
+                fontsize=9, ha="center",
+                bbox=dict(boxstyle="round,pad=0.3", fc="lightyellow", alpha=0.8))
+    ax.set_xlabel("top_p", fontsize=10)
+    ax.set_ylabel("Avg Result Count", fontsize=10)
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "fig_6-5_topp.png"), dpi=200)
+    print("  Fig 6.5 saved")
+
+
+def plot_fig_6_6(plt, results, out_dir):
+    """Semantic vs Tag comparison (grouped bar)."""
+    data = results["table_6_7"]
+    cats = {"中文具体": [], "英文具体": [], "中文抽象": [], "英文抽象": []}
+    for row in data:
+        key = f"{row['language']}{row['type']}"
+        if key in cats:
+            cats[key].append(row)
+    cat_names = list(cats.keys())
+    sem_avg = [statistics.mean([len(r["semantic_top20_ids"]) for r in cats[c]])
+               if cats[c] else 0 for c in cat_names]
+    tag_avg = [statistics.mean([r["tag_top20_count"] for r in cats[c]])
+               if cats[c] else 0 for c in cat_names]
+
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    x = np.arange(len(cat_names))
+    w = 0.32
+    ax.bar(x - w/2, sem_avg, w, label="Semantic", color="#4A90D9")
+    ax.bar(x + w/2, tag_avg, w, label="Tag (fuzzy)", color="#D0021B")
+    ax.set_xticks(x)
+    ax.set_xticklabels(cat_names, fontsize=9)
+    ax.set_ylabel("Avg Top-20 Results", fontsize=10)
+    ax.legend(fontsize=9)
+    ax.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "fig_6-6_sem_vs_tag.png"), dpi=200)
+    print("  Fig 6.6 saved")
+
+
+# =========================================================================
 #  Experiment 8: Single-tag "flower" count (Section 6.2.3)
 # =========================================================================
 
@@ -653,3 +795,51 @@ def exp_image_search():
     RESULTS["image_search"] = rows
 
 
+# =========================================================================
+#  Main
+# =========================================================================
+
+if __name__ == "__main__":
+    # Load existing results (if any) to avoid overwriting
+    json_path = os.path.join(SCRIPT_DIR, "benchmark_results.json")
+    if os.path.exists(json_path):
+        with open(json_path, "r", encoding="utf-8") as f:
+            RESULTS.update(json.load(f))
+        print(f"Loaded existing results ({len(RESULTS)} keys)")
+
+    RESULTS["meta"] = {
+        "n_vectors": vector_index.ntotal,
+        "top_k": TOP_K, "top_p": TOP_P,
+        "cuda": torch.cuda.is_available(),
+    }
+
+    # --- Already run (stable results) — skip to save time ---
+    # exp_text_retrieval()
+    # exp_tag_retrieval()
+    # exp_latency()
+    # exp_parameter_impact()
+    # exp_semantic_vs_tag()
+    # exp_image_search()
+    # exp_index_building()   # GPU — already measured
+
+    # --- New experiments ---
+    exp_single_tag_flower()           # Table 6.4 supplement: "flower" exact+fuzzy
+    exp_index_building_cpu()          # Table 6.6 CPU row
+
+    # Save JSON (merge new into existing)
+    os.makedirs(os.path.dirname(json_path), exist_ok=True)
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(RESULTS, f, indent=2, ensure_ascii=False, default=str)
+    print(f"\nResults → {json_path}")
+
+    # Generate plots (uses merged data)
+    print("\nGenerating figures ...")
+    out_dir = os.path.join(SCRIPT_DIR, "figures")
+    os.makedirs(out_dir, exist_ok=True)
+    mpl = setup_matplotlib()
+    plot_fig_6_3(mpl, RESULTS, out_dir)
+    plot_fig_6_4(mpl, RESULTS, out_dir)
+    plot_fig_6_5(mpl, RESULTS, out_dir)
+    plot_fig_6_6(mpl, RESULTS, out_dir)
+    print(f"Figures → {out_dir}")
+    print("\nDone.")
