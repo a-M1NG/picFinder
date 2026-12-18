@@ -69,6 +69,16 @@ Python 3.11 and a local PostgreSQL server with pgvector are required. The projec
 
 7. Open `http://127.0.0.1:12000`.
 
+### Model weights
+
+M-CLIP is loaded from the local Hugging Face cache. OpenCLIP is loaded from:
+
+```
+~/.cache/huggingface/hub/vit_b_16_plus_240-laion400m_e32-699c4b84.pt
+```
+
+The path is defined by `OPENCLIP_WEIGHTS` in `modules.py`. The application fails at startup with a clear error if the file is missing.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
