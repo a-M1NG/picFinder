@@ -107,6 +107,16 @@ npm run create-css
 - Image cards support tag editing, likes, adding to galleries, and deletion.
 - Administrators can manage users from the admin page.
 
+## Testing
+
+Run the PostgreSQL and pgvector integration test:
+
+```bash
+python test/test_pgsql_integration.py
+```
+
+The test covers login, gallery CRUD, tag search and tag CRUD, likes, upload, pgvector similarity search, batch deletion, and user management.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
