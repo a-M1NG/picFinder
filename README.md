@@ -20,6 +20,25 @@ PicSearcher is a web-based image retrieval system built with Flask, Jinja2, and 
 - M-CLIP + Transformers for multilingual text embeddings
 - psycopg 3 for database access
 
+## Project structure
+
+```
+PicSearcher/
+├── app.py                 # Flask routes, CLIP encoding, upload and vector writes
+├── modules.py             # PostgreSQL access, auth, thumbnails, pgvector search
+├── images.sql             # PostgreSQL schema and pgvector index
+├── config.ini             # Database connection and search parameters
+├── templates/             # Jinja2 pages and reusable partials
+├── static/                # Tailwind CSS, JavaScript, fonts, icons
+├── tools/
+│   ├── create_user.py     # Create a login account
+│   ├── nlp_search.py      # Command-line text/image search
+│   └── img_setter/        # Image, tag, gallery and embedding importer
+├── test/                  # Integration tests and benchmark scripts
+├── datas/                 # Local image library (not tracked)
+└── assets/                # README screenshots
+```
+
 ## Installation
 
 Python 3.11 and a local PostgreSQL server with pgvector are required. The project uses the `web` conda environment by default.
