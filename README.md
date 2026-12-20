@@ -2,6 +2,16 @@
 
 PicSearcher is a web-based image retrieval system built with Flask, Jinja2, and Tailwind CSS. Image metadata, tags, galleries, and 640-dimensional CLIP embeddings are stored together in PostgreSQL with the pgvector extension.
 
+## Features
+
+- Tag search with exact and fuzzy matching
+- Natural-language search using M-CLIP (`XLM-Roberta-Large-Vit-B-16Plus`)
+- Image-to-image similarity search using OpenCLIP (`ViT-B-16-plus-240`)
+- Gallery management: create, rename, delete, set cover, batch add/remove
+- Image management: upload, tag editing, likes, batch delete
+- Admin user management
+- Responsive light/dark UI
+
 ## Technologies
 
 - Flask 3.1 + Jinja2 + Tailwind CSS 3
@@ -9,6 +19,25 @@ PicSearcher is a web-based image retrieval system built with Flask, Jinja2, and 
 - PyTorch + OpenCLIP for image embeddings
 - M-CLIP + Transformers for multilingual text embeddings
 - psycopg 3 for database access
+
+## Project structure
+
+```
+PicSearcher/
+├── app.py                 # Flask routes, CLIP encoding, upload and vector writes
+├── modules.py             # PostgreSQL access, auth, thumbnails, pgvector search
+├── images.sql             # PostgreSQL schema and pgvector index
+├── config.ini             # Database connection and search parameters
+├── templates/             # Jinja2 pages and reusable partials
+├── static/                # Tailwind CSS, JavaScript, fonts, icons
+├── tools/
+│   ├── create_user.py     # Create a login account
+│   ├── nlp_search.py      # Command-line text/image search
+│   └── img_setter/        # Image, tag, gallery and embedding importer
+├── test/                  # Integration tests and benchmark scripts
+├── datas/                 # Local image library (not tracked)
+└── assets/                # README screenshots
+```
 
 ## Installation
 
@@ -68,6 +97,44 @@ Python 3.11 and a local PostgreSQL server with pgvector are required. The projec
     ```
 
 7. Open `http://127.0.0.1:12000`.
+
+### Model weights
+
+M-CLIP is loaded from the local Hugging Face cache. OpenCLIP is loaded from:
+
+```
+~/.cache/huggingface/hub/vit_b_16_plus_240-laion400m_e32-699c4b84.pt
+```
+
+The path is defined by `OPENCLIP_WEIGHTS` in `modules.py`. The application fails at startup with a clear error if the file is missing.
+
+### Tailwind CSS
+
+The compiled stylesheet is committed as `static/css/main.css`. To rebuild it after changing templates:
+
+```bash
+npm install
+npm run create-css
+```
+
+## Usage
+
+- Enter tags in the search bar. Enable **Exact match** for exact tag matching; leave it off for fuzzy matching.
+- Enable **Natural language search** to search with a sentence; M-CLIP encodes the query and pgvector performs cosine similarity search.
+- Use the image-search button to upload a query image; OpenCLIP encodes it and pgvector returns similar images.
+- Open **Galleries** to browse galleries, set covers, and manage images.
+- Image cards support tag editing, likes, adding to galleries, and deletion.
+- Administrators can manage users from the admin page.
+
+## Testing
+
+Run the PostgreSQL and pgvector integration test:
+
+```bash
+python test/test_pgsql_integration.py
+```
+
+The test covers login, gallery CRUD, tag search and tag CRUD, likes, upload, pgvector similarity search, batch deletion, and user management.
 
 ## License
 
