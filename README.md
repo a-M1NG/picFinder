@@ -12,6 +12,32 @@ PicSearcher is a web-based image retrieval system built with Flask, Jinja2, and 
 - Admin user management
 - Responsive light/dark UI
 
+## Screenshots
+
+### Login
+
+![Login](assets/login.png)
+
+### Search
+
+![Search](assets/main_page.png)
+
+### Search results
+
+![Search results](assets/search_results.png)
+
+### Galleries
+
+![Galleries](assets/galleries.png)
+
+### Images in a gallery
+
+![Gallery images](assets/gallery_pics.png)
+
+### Image card
+
+![Image card](assets/card_focus.png)
+
 ## Technologies
 
 - Flask 3.1 + Jinja2 + Tailwind CSS 3
